@@ -29,7 +29,7 @@
 | ✅ **`mod_check.py`** | Checks a mod before you play it: files the game can't read, textures named after no texture, a `base` that isn't there |
 | 🧩 **`mod_import.py`** | Turns a PS3 mod (johnz1's 1990s, 2020s and Legends editions) into an OFE+ mod; the launcher's Add a mod runs it, and `ps3_pkg.py` reads the PS3 packages for it |
 
-Plain Python, nothing to install. Every tool lists its commands with `--help`, and the top of
+Plain Python, standard library only. Every tool lists its commands with `--help`, and the top of
 each file describes the format it reads.
 
 ## Get started
@@ -38,17 +38,19 @@ each file describes the format it reads.
    ([how](https://github.com/DockingOnly/nbajam-ofe-plus#get-started)).
 2. **Download** the [latest mod tools](https://github.com/DockingOnly/nbajam-ofe-plus-mod-tools/releases/latest)
    and unzip them into your NBA Jam OFE+ folder, the one with `nbajam.exe`. They go in its
-   `tools` folder, beside the PS3 mod importer the game comes with (the copies here are the same
-   or newer, and the launcher's Add a mod keeps working).
-3. **Open a terminal in that folder** (in Explorer: right-click, Open in Terminal). The game
-   comes with its own Python, so this works with nothing installed:
+   `tools` folder. If you've added a PS3 mod with the launcher's Add a mod, they're already
+   there: it downloads the latest release of these tools, and a newer one when there is one.
+3. **Open a terminal in that folder** (in Explorer: right-click, Open in Terminal). The tools need
+   Python 3.11 or later, either one installed on your PC or the one Add a mod downloads into the
+   folder's `python` folder:
 
    ```
+   python tools\tdb.py --help
    python\python.exe tools\tdb.py --help
    ```
 
-The commands below are written `python tools/...`. Type `python\python.exe tools/...` instead if
-you don't have Python 3.11 or later installed. The game's own files are in the folder's `game`
+The commands below are written `python tools/...`. Type `python\python.exe tools/...` instead to
+use the copy Add a mod downloaded. The game's own files are in the folder's `game`
 folder; your mods go in its `mods` folder.
 
 ## Make a mod
