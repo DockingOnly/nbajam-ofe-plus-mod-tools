@@ -1,0 +1,252 @@
+<h1 align="center">NBA Jam OFE+ Mod Tools</h1>
+
+<p align="center">
+  <b>Make your own mods for <a href="https://github.com/DockingOnly/nbajam-ofe-plus">NBA Jam OFE+</a>,</b>
+  NBA JAM: On Fire Edition running natively on Windows.<br>
+  Rosters, ratings, the game's text, textures and how every player looks,<br>
+  plus the importer that brings the PlayStation 3 mods over.
+</p>
+
+<p align="center">
+  <a href="https://github.com/DockingOnly/nbajam-ofe-plus-mod-tools/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/DockingOnly/nbajam-ofe-plus-mod-tools?style=for-the-badge&color=e8541c&label=download"></a>
+  <img alt="Python 3.11 or later" src="https://img.shields.io/badge/python-3.11%2B-f5b400?style=for-the-badge">
+  <a href="LICENSE"><img alt="MIT licence" src="https://img.shields.io/badge/license-MIT-444?style=for-the-badge"></a>
+</p>
+
+> [!IMPORTANT]
+> **No game files are included.** The tools work on the files of your own NBA Jam OFE+, built
+> from your own copy of the Xbox Live Arcade game. This is an unofficial fan project, not
+> affiliated with or endorsed by Electronic Arts, the NBA or Microsoft.
+
+## What's in it
+
+| Tool | What it's for |
+|---|---|
+| 🏀 **`tdb.py`** | Teams, players, ratings, the Jam Store, Road Trip and Remix (`bounce.db`), and the game's text (`eng_us.db`): EA's TDB databases, read and written |
+| 🧍 **`attribdb.py`** | How each player looks: body, head size, jersey cut, shoes and uniforms (`attribdb_big.ast`, EA's attribute database) |
+| 🎨 **`xenos_tex.py`** | Textures: export to PNG, edit, import back in the Xbox 360's own formats |
+| 📦 **`bgfa.py`** | The game's `.ast` archives: list, extract and rebuild them (`refpack.py` does EA's RefPack compression for it) |
+| 🧩 **`mod_import.py`** | Turns a PS3 mod (johnz1's 1990s, 2020s and Legends editions) into an OFE+ mod; the launcher's Add a mod runs it, and `ps3_pkg.py` reads the PS3 packages for it |
+
+Plain Python, nothing to install. Every tool lists its commands with `--help`, and the top of
+each file describes the format it reads.
+
+## Get started
+
+1. **Have NBA Jam OFE+ built** from your copy of the game
+   ([how](https://github.com/DockingOnly/nbajam-ofe-plus#get-started)).
+2. **Download** the [latest mod tools](https://github.com/DockingOnly/nbajam-ofe-plus-mod-tools/releases/latest)
+   and unzip them into your NBA Jam OFE+ folder, the one with `nbajam.exe`. They go in its
+   `tools` folder, over the copies the game came with (these are the same or newer, and the
+   launcher's Add a mod keeps working).
+3. **Open a terminal in that folder** (in Explorer: right-click, Open in Terminal). The game
+   comes with its own Python, so this works with nothing installed:
+
+   ```
+   python\python.exe tools\tdb.py --help
+   ```
+
+The commands below are written `python tools/...`. Type `python\python.exe tools/...` instead if
+you don't have Python 3.11 or later installed. The game's own files are in the folder's `game`
+folder; your mods go in its `mods` folder.
+
+## Make a mod
+
+A mod is a folder in `mods` holding only the game files it changes, laid out as in the game's
+own `game\data`:
+
+```
+mods/
+    my-mod/
+        mod.toml
+        data/
+            common/...    files laid out exactly as in game\data\common
+            xenon/...     and game\data\xenon
+```
+
+`mod.toml` is optional and describes the mod:
+
+```toml
+name = "My Mod"
+version = "1.0"
+author = "you"
+```
+
+Choose the mod in the game (Help and Options > Settings > MODS) or with `mod = "my-mod"` in
+`nbajam.toml`. The game reads it when it starts, so restart it after changing the mod. Each mod
+keeps its own saves.
+
+- **Any file of the game** can be replaced by a file of the same name at the same place under
+  `data/`. Files are replaced whole: start from a copy of the game's file and change that.
+- **New files** (ones the game doesn't have) work only in `data/common`, `data/xenon/bigs`,
+  `genbigs`, `config`, `fe` and `scrape`, and the roster-update archives
+  (`rend_roster_update_big.ast`, `db_roster_update_big.ast`) at the top of the mod.
+
+### Rosters, ratings, the Jam Store and Road Trip
+
+Teams, players, ratings, the Jam Store, Road Trip and Remix are tables in
+`data/xenon/database/bounce.db`. Start from a copy in your mod: the game's own, or that of the
+mod you build on.
+
+```
+mkdir mods\my-mod\data\xenon\database
+copy game\data\xenon\database\bounce.db mods\my-mod\data\xenon\database\
+python tools/tdb.py dump mods/my-mod/data/xenon/database/bounce.db
+python tools/tdb.py dump mods/my-mod/data/xenon/database/bounce.db --table player --limit 5
+```
+
+`dump` lists the tables and their fields with each number's range; with `--table` it prints the
+records too. Table and field names come from the game's `bounce-meta.xml`, which the tool finds
+by itself. Then change what you want:
+
+```
+python tools/tdb.py find mods/my-mod/data/xenon/database/bounce.db "Bibby"
+python tools/tdb.py set mods/my-mod/data/xenon/database/bounce.db player LastName=Bibby Rating_Speed=9 Rating_3PT_Shooting=10
+python tools/tdb.py set mods/my-mod/data/xenon/database/bounce.db team Abbreviation=CHA Name=Hornets
+```
+
+The record is a number (`player 2`) or the first one with a field's value (`LastName=Bibby`).
+For many changes, `export` a table to a CSV file, edit it in a spreadsheet, and `import` it;
+only the cells you changed are written:
+
+```
+python tools/tdb.py export mods/my-mod/data/xenon/database/bounce.db player -o players.csv
+python tools/tdb.py import mods/my-mod/data/xenon/database/bounce.db player players.csv
+```
+
+- **`team`**: `City`, `Name`, `Abbreviation`, `PrimaryColour` and `SecondaryColour` (0xRRGGBB as
+  a number), `Overall`, `Unlocked`.
+- **`player`**: `FirstName`, `LastName`, `TeamId`, `JerseyNum`, `Height` (inches), `Weight`,
+  birth date, the `Rating_*` fields, `Tendency_*`, `Unlocked`. `AttribKey` names how the player
+  looks (below); `AssetID` and `SpeechID` point at his art and commentary.
+- **`storeitems`**: the Jam Store's items, with `Cost`, `Unlocked` and `Purchased`.
+- **`roadtripgames`**: each Road Trip game's opponent (`CPUTeamID`), `Skill` (0 to 3) and
+  `Tier`; `classicschedule` has `Difficulty` for the classic campaign.
+
+Each number must be within the range `dump` shows (the game's own limits); `--ignore-range` lets
+a value outside it through as long as it fits. Records can be added with `add` (`--copy ROW`
+starts from an existing one), but the game has fixed limits of its own: 67 teams, for one.
+
+### The game's text
+
+Every line of text is in `data/xenon/loc/eng_us.db`, found by its `stringid`:
+
+```
+mkdir mods\my-mod\data\xenon\loc
+copy game\data\xenon\loc\eng_us.db mods\my-mod\data\xenon\loc\
+python tools/tdb.py find mods/my-mod/data/xenon/loc/eng_us.db "ONLINE ARENA"
+python tools/tdb.py set mods/my-mod/data/xenon/loc/eng_us.db LanguageStrings stringid=TXT_ONLINE_ARENA "sourcetext=ONLINE ARENA"
+```
+
+Change the text of strings the game has rather than adding new ones: the game finds a string by
+a hash of its `stringid` that this version of the tool doesn't work out yet. A character the
+database's compression table lacks (an accented letter, say) gets a new table built for all the
+strings.
+
+### How players look
+
+What each player's model is made of (body, head, jersey cut, shoes, head size) and which uniform
+textures he wears are in `data/xenon/bigs/attribdb_big.ast`, EA's attribute database:
+
+```
+mkdir mods\my-mod\data\xenon\bigs
+copy game\data\xenon\bigs\attribdb_big.ast mods\my-mod\data\xenon\bigs\
+```
+
+A player's entry is named by his `AttribKey` in `bounce.db` (`dwayne_wade`; the one ending in
+`_r` is his reflection on the floor). `list` finds names, `get` shows a player, and `--follow`
+shows what the values point to, here his two uniforms (away, then home):
+
+```
+python tools/attribdb.py list mods/my-mod/data/xenon/bigs/attribdb_big.ast ge_gen3player wade
+python tools/attribdb.py get mods/my-mod/data/xenon/bigs/attribdb_big.ast ge_gen3player dwayne_wade
+python tools/attribdb.py get mods/my-mod/data/xenon/bigs/attribdb_big.ast ge_gen3player dwayne_wade TexturePackCollection --follow 2
+```
+
+Then change what you want. A bigger head and a thinner body, then the Mavericks' uniforms on the
+two texture packs `--follow` showed:
+
+```
+python tools/attribdb.py set mods/my-mod/data/xenon/bigs/attribdb_big.ast ge_gen3player dwayne_wade HeadScale=1.3 Body=thin_body_mesh
+python tools/attribdb.py set mods/my-mod/data/xenon/bigs/attribdb_big.ast ge_gen3texturepack 0x225fe9ba Jersey=dal_current_away_cm
+python tools/attribdb.py set mods/my-mod/data/xenon/bigs/attribdb_big.ast ge_gen3texturepack 0x4c9a4007 Jersey=dal_current_home_cm
+```
+
+- **`Body`**: `average_body_mesh`, `thin_body_mesh`, `ripped_body_mesh`, `fem_body_mesh`, and the
+  specials' (`roswell_`, `hulk_`, `ironman_`, `stickman_`, `mascot_`).
+- **`Jersey`**: the cut and neck, to go with the body: `average_jersey_vneck_mesh`, `_tneck`,
+  `_uneck`, `_vtab`, `average_legend_jersey_mesh`, and the same for `thin_` and `ripped_`.
+- **`Head`**, **`Shoes`**: meshes too (`list FILE ge_mesh shoe` shows the shoes).
+- **`HeadScale`**: the head's size, about 0.65 for most players.
+- **The uniform** (`ge_gen3texturepack`): `Jersey` (a team's `<team>_current_away_cm` and
+  `_home_cm`), `Shoes`, and the player's `Head` and `Body` skin textures.
+
+`python tools/attribdb.py list FILE ge_mesh jersey` (or any word) shows what there is to choose
+from, and `fields FILE CLASS` a class's fields. For many players, `export` the class to a CSV
+file, edit it in a spreadsheet and `import` it; only the values you changed are written:
+
+```
+python tools/attribdb.py export mods/my-mod/data/xenon/bigs/attribdb_big.ast ge_gen3player -o looks.csv
+python tools/attribdb.py import mods/my-mod/data/xenon/bigs/attribdb_big.ast ge_gen3player looks.csv
+```
+
+Entries are changed in place: new ones can't be added, so a player your mod adds borrows an
+existing entry through his `AttribKey` (change that entry if no one else in your mod uses it).
+Names the tool doesn't know show as hex (`0x225fe9ba`) and are given that way. The textures
+themselves (`KOBE_BRYANT_HOME_HEAD_DIF`, `DAL_CURRENT_HOME_CM`) are in
+`data/xenon/bigs/ge_player_big.ast`, changed as below.
+
+### Textures
+
+For example the main menu's tip banner, the only texture of
+`fe/bounce/screens/menus/mainmenu.ast`:
+
+```
+python tools/bgfa.py extract game/data/xenon/fe/bounce/screens/menus/mainmenu.ast -o work
+python tools/xenos_tex.py export work/id_00000007.xpr
+```
+
+Edit `work/id_00000007.png` in any image editor (keep its size, save as an 8-bit PNG), then:
+
+```
+python tools/xenos_tex.py import work/id_00000007.png --like work/id_00000007.xpr -o work/id_00000007.xpr
+python tools/bgfa.py rebuild game/data/xenon/fe/bounce/screens/menus/mainmenu.ast work -o mods/my-mod/data/xenon/fe/bounce/screens/menus/mainmenu.ast
+```
+
+`import` keeps the original's format, mip count and settings (`--format argb8` stores it
+uncompressed, `--resize` scales a PNG of another size); `rebuild` takes the archive and puts in
+the entries the folder has changed, so the folder may hold only those. In-game archives
+(`data/xenon/bigs/*.ast`) name their textures (`work/CITYSCAPE_DIF.xpr`); front-end ones number
+them. `python tools/bgfa.py list ARCHIVE` shows what an archive holds. Big textures take a few
+seconds: the tools are plain Python.
+
+### Bringing a PS3 mod over
+
+The launcher does this (Mods > Add a mod, or drop the download on its window). By hand:
+
+```
+python tools/mod_import.py NBA_JAM_1990s_On_Fire_Edition_v1.1_by_johnz1.zip
+```
+
+The download's `.zip` as it is, its two `.pkg` files, or a folder holding them. This writes
+`mods/1990s` with only what the mod changes, converted for the Xbox 360 version, and
+`mods/1990s/import_report.txt` saying what was left out or changed. `--id`, `--name` and
+`--author` choose the folder name, title and author; `--force` replaces a mod already there. An
+imported mod is a good start for your own: build on its files the same way.
+
+`check` (in `tdb.py`, `attribdb.py` and `bgfa.py`) tells whether a file reads and writes back
+intact.
+
+## Credits
+
+- [openjam](https://github.com/gtteancum/openjam), whose findings on the PS3 mod formats showed
+  the way for the importer
+- johnz1, for the 1990s, 2020s and Legends mods
+- Part of [NBA Jam OFE+](https://github.com/DockingOnly/nbajam-ofe-plus), where the tools are
+  developed
+
+## License
+
+[MIT](LICENSE). NBA JAM: On Fire Edition and its assets belong to Electronic Arts; NBA and team
+names and logos are trademarks of NBA Properties, Inc. No game code or data is in this
+repository or its releases.
