@@ -65,6 +65,8 @@ name.
     python tools/tdb.py import FILE TABLE CSV [-o OUT]
     python tools/tdb.py sort FILE [-o OUT]       the string table: hashids from stringids,
                                                 records in hashid order
+    python tools/tdb.py diff FILE OTHER [TABLE...]  what OTHER changes (a mod's file against the
+                                                game's): records by number, strings by stringid
 
 ROW is a record number or FIELD=VALUE (the first record with that value). `set`, `add`,
 `import` and `sort` write OUT, or FILE itself when -o is left out. A string that needs a
@@ -1005,6 +1007,82 @@ def cmd_import(args):
     return 0
 
 
+LABEL_FIELDS = (("FirstName", "LastName"), ("City", "Name"), ("Name",), ("ConfigName",), ("ManifestName",))
+
+
+def record_label(t, r):
+    """A few words naming a record: a player's name, a team's, else its first text."""
+    names = {f.label for f in t.fields}
+    for group in LABEL_FIELDS:
+        if all(g in names for g in group):
+            text = " ".join(str(t.get(r, t.field(g))).strip() for g in group).strip()
+            if text:
+                return text
+    for f in sorted(t.fields, key=lambda f: f.bit):
+        if f.type in COMPRESSED or f.type == T_TEXT:
+            v = t.get(r, f).strip()
+            if v:
+                return v
+    return ""
+
+
+def diff_databases(da, db, tables=None):
+    """(table label, kind, line) for each record or string that differs, db against da; kind is
+    "changed", "added" or "removed". Records are compared by number, the string table's by
+    stringid (adding a string moves the records after it)."""
+    for tb in db.tables:
+        if tables and tb.label.lower() not in tables and tb.name.lower() not in tables:
+            continue
+        try:
+            ta = da.table(tb.name)
+        except KeyError:
+            yield tb.label, "added", "table %s: only in the second" % tb.label
+            continue
+        common = [(fa, fb) for fb in tb.fields for fa in ta.fields if fa.name == fb.name]
+        if tb.is_strings and ta.is_strings:
+            ia, ib = ta.field(F_STRINGID), tb.field(F_STRINGID)
+            sa, sb = ta.field(F_SOURCETEXT), tb.field(F_SOURCETEXT)
+            old = {ta.get(r, ia).lower(): (ta.get(r, ia), ta.get(r, sa)) for r in range(ta.nrecords)}
+            new = {tb.get(r, ib).lower(): (tb.get(r, ib), tb.get(r, sb)) for r in range(tb.nrecords)}
+            for k, (sid, text) in new.items():
+                if k not in old:
+                    yield tb.label, "added", "%s: added, %r" % (sid, text)
+                elif old[k][1] != text:
+                    yield tb.label, "changed", "%s: %r -> %r" % (sid, old[k][1], text)
+            for k, (sid, _text) in old.items():
+                if k not in new:
+                    yield tb.label, "removed", "%s: removed" % sid
+            continue
+        for r in range(min(ta.nrecords, tb.nrecords)):
+            changes = []
+            for fa, fb in common:
+                x, y = ta.get(r, fa), tb.get(r, fb)
+                if show(x) != show(y):
+                    changes.append("%s %s -> %s" % (fb.label, show(x), show(y)))
+            if changes:
+                label = record_label(tb, r) or record_label(ta, r)
+                yield tb.label, "changed", "%s %d%s: %s" % (tb.label, r, " (%s)" % label if label else "",
+                                                 "; ".join(changes))
+        for r in range(ta.nrecords, tb.nrecords):
+            label = record_label(tb, r)
+            yield tb.label, "added", "%s %d%s: added" % (tb.label, r, " (%s)" % label if label else "")
+        for r in range(tb.nrecords, ta.nrecords):
+            yield tb.label, "removed", "%s %d: removed" % (tb.label, r)
+
+
+def cmd_diff(args):
+    da = Database.load(args.file, args.meta)
+    db = Database.load(args.other, args.meta)
+    want = {t.lower() for t in args.tables} if args.tables else None
+    n = 0
+    for _t, _kind, line in diff_databases(da, db, want):
+        print(line)
+        n += 1
+    sys.stdout.flush()
+    print("(%d difference%s)" % (n, "" if n == 1 else "s"), file=sys.stderr)
+    return 0
+
+
 def cmd_sort(args):
     db = Database.load(args.file, args.meta)
     t = db.table(STRINGS_TABLE)
@@ -1077,6 +1155,11 @@ def main(argv=None):
     p.add_argument("--ignore-range", action="store_true",
                    help="allow integers outside the meta XML's range (still within the field's bits)")
     p.set_defaults(func=cmd_import)
+    p = sub.add_parser("diff", help="the records and strings that differ between two files")
+    p.add_argument("file")
+    p.add_argument("other")
+    p.add_argument("tables", nargs="*", metavar="TABLE", help="only these tables")
+    p.set_defaults(func=cmd_diff)
     p = sub.add_parser("sort", help="the string table: hashids from stringids, records in hashid order")
     p.add_argument("file")
     p.add_argument("-o", "--output", help="write here (default: FILE itself)")

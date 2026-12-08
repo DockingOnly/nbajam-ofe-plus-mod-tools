@@ -165,6 +165,77 @@ def dds_problem(data):
     return None
 
 
+# ---------------------------------------------------------------- a mod's layers (for the other tools)
+
+def find_mod_dir(text):
+    """A mod's folder from a path or a name in mods/, or None."""
+    if os.path.isdir(text):
+        return os.path.abspath(text)
+    p = os.path.join(REPO, "mods", text)
+    return p if os.path.isdir(p) else None
+
+
+def layers(mod_dir, game):
+    """[game, the mod's bases lowest first, the mod]: what the game reads, bottom to top (just
+    [game] with no mod). A base that isn't there ends the chain."""
+    if not mod_dir:
+        return [game]
+    chain, d = [os.path.abspath(mod_dir)], os.path.abspath(mod_dir)
+    while len(chain) <= 4:
+        try:
+            conf = read_toml(os.path.join(d, "mod.toml")) or {} if os.path.isfile(os.path.join(d, "mod.toml")) else {}
+        except Exception:  # noqa: BLE001 - mod_check.py reports it
+            conf = {}
+        base = conf.get("base")
+        if not base:
+            break
+        d = os.path.join(os.path.dirname(d), str(base))
+        if not os.path.isdir(d) or d in chain:
+            break
+        chain.append(d)
+    return [game] + list(reversed(chain))
+
+
+def layered(roots, rel):
+    """The file the game reads for rel (data/xenon/...): the top layer's copy, or None."""
+    for root in reversed(roots):
+        p = os.path.join(root, *rel.split("/"))
+        if os.path.isfile(p):
+            return p
+    return None
+
+
+def archives(roots, pattern="**/*.ast"):
+    """{rel path: the top layer's file} for the archives under data/ matching pattern."""
+    out = {}
+    for root in roots:
+        for p in glob.glob(os.path.join(root, "data", pattern), recursive=True):
+            out[os.path.relpath(p, root).replace("\\", "/").lower()] = p
+    return dict(sorted(out.items()))
+
+
+def texture_index(roots, pattern="**/*.ast"):
+    """{texture name: (archive file, entry name)} as the game reads them through the layers."""
+    index = {}
+    for _rel, path in archives(roots, pattern).items():
+        try:
+            for e, _data, name in xenos_tex.archive_textures(path):
+                index.setdefault(name, (path, e.name))
+        except Exception:  # noqa: BLE001 - an unreadable archive is reported elsewhere
+            pass
+    return index
+
+
+def loose_textures(roots):
+    """{texture name: file} for the layers' textures/ folders, the top layer's winning."""
+    out = {}
+    for root in roots[1:]:
+        for p in files_under(os.path.join(root, "textures")):
+            if p.lower().endswith((".png", ".dds")):
+                out[os.path.splitext(os.path.basename(p))[0].lower()] = p
+    return out
+
+
 def texture_names(roots):
     """Every texture name in the archives under these folders: {name: archive}."""
     names = {}
@@ -211,6 +282,62 @@ def check_textures(mod_dir, roots, r):
     return ok
 
 
+# ---------------------------------------------------------------- what it changes
+
+DATABASES = ("data/xenon/database/bounce.db", "data/xenon/loc/eng_us.db")
+ATTRIBDB = "data/xenon/bigs/attribdb_big.ast"
+
+
+def counted(counts):
+    return ", ".join("%d %s" % (n, k) for k, n in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0])))
+
+
+def summarize(mod_dir, roots):
+    """What the mod changes in the databases, against what's below it (its base, or the game)."""
+    below = roots[:-1]
+    lines = []
+    for rel in DATABASES:
+        mine, theirs = os.path.join(mod_dir, *rel.split("/")), layered(below, rel)
+        if not os.path.isfile(mine) or not theirs:
+            continue
+        try:
+            import tdb
+            old, new = tdb.Database.load(theirs), tdb.Database.load(mine)
+            strings = {t.label for t in new.tables if t.is_strings}
+            records, texts = {}, {}
+            for table, kind, _line in tdb.diff_databases(old, new):
+                if table in strings:
+                    texts[kind] = texts.get(kind, 0) + 1
+                else:
+                    key = table if kind == "changed" else "%s %s" % (table, kind)
+                    records[key] = records.get(key, 0) + 1
+            parts = []
+            if records:
+                parts.append(counted(records) + " record%s" % ("" if sum(records.values()) == 1 else "s"))
+            if texts:
+                parts.append("strings: " + counted(texts))
+            lines.append("%s: %s" % (os.path.basename(rel), "; ".join(parts) or "nothing"))
+        except Exception:  # noqa: BLE001 - check_db reported it
+            pass
+    mine, theirs = os.path.join(mod_dir, *ATTRIBDB.split("/")), layered(below, ATTRIBDB)
+    if os.path.isfile(mine) and theirs:
+        try:
+            import attribdb
+            _a, va, _n = attribdb.load(theirs)
+            _b, vb, names = attribdb.load(mine)
+            classes = {}
+            for cls, _line in attribdb.diff_vaults(va, vb, names):
+                classes[cls] = classes.get(cls, 0) + 1
+            lines.append("%s: %s" % (os.path.basename(ATTRIBDB), counted(classes) + " value%s" % (
+                "" if sum(classes.values()) == 1 else "s") if classes else "nothing"))
+        except Exception:  # noqa: BLE001 - check_archive reported it
+            pass
+    if lines:
+        print("what it changes (tools/tdb.py diff and tools/attribdb.py diff list each one):")
+        for ln in lines:
+            print("  " + ln)
+
+
 # ---------------------------------------------------------------- the mod
 
 def main(argv=None):
@@ -218,6 +345,7 @@ def main(argv=None):
                                  formatter_class=argparse.RawDescriptionHelpFormatter, epilog=__doc__)
     ap.add_argument("mod", help="the mod's folder (or its name in mods/)")
     ap.add_argument("--game", default=default_game(), help="the extracted game's folder")
+    ap.add_argument("-q", "--quiet", action="store_true", help="no summary of what the mod changes")
     args = ap.parse_args(argv)
     mod_dir = args.mod
     if not os.path.isdir(mod_dir) and os.path.isdir(os.path.join(REPO, "mods", args.mod)):
@@ -284,6 +412,8 @@ def main(argv=None):
     textures = check_textures(mod_dir, roots, r)
     if not os.path.isdir(data_dir) and not os.path.isdir(os.path.join(mod_dir, "textures")):
         r.error("no data or textures folder: the mod changes nothing")
+    if not args.quiet:
+        summarize(mod_dir, roots)
     print("%s: %d game file%s replaced, %d new, %d texture%s replaced; %d error%s, %d note%s" % (
         mod_dir, replaced, "" if replaced == 1 else "s", new, textures, "" if textures == 1 else "s",
         r.errors, "" if r.errors == 1 else "s", r.notes, "" if r.notes == 1 else "s"))

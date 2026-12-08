@@ -1071,32 +1071,27 @@ def cmd_export(args):
         print("%s: %d collections, %d fields" % (args.output, len(cls.collections), len(fields)))
 
 
-def cmd_diff(args):
-    """The values that differ between two files (a mod's and the game's, say)."""
-    _a, va, _na = load(args.file, extra_names(args))
-    _b, vb, names = load(args.other, extra_names(args))  # names from the second file's folders
-    want = None
-    if args.cls:
-        want = {find_class(vb, c).key for c in args.cls}
-    n = 0
+def diff_vaults(va, vb, names, want=None, a_name="the first", b_name="the second"):
+    """(class name, line) for each value that differs between two vaults, b against a. want: the
+    class keys to compare (default all)."""
     for ckey, cb in vb.classes.items():
         if want is not None and ckey not in want:
             continue
+        cname = names.cls(ckey)
         ca = va.classes.get(ckey)
         if ca is None:
-            print("%s: only in %s" % (names.cls(ckey), args.other))
+            yield cname, "%s: only in %s" % (cname, b_name)
             continue
         for col_b in cb.collections:
             col_a = ca.by_collection.get(col_b.key)
-            label = "%s/%s" % (names.cls(ckey), names.collection(col_b.key))
+            label = "%s/%s" % (cname, names.collection(col_b.key))
             if col_a is None:
-                print("%s: only in %s" % (label, args.other))
-                n += 1
+                yield cname, "%s: only in %s" % (label, b_name)
                 continue
             if col_a.parent != col_b.parent:
-                print("%s: parent %s -> %s" % (label, names.collection(col_a.parent) if col_a.parent else "none",
-                                               names.collection(col_b.parent) if col_b.parent else "none"))
-                n += 1
+                yield cname, "%s: parent %s -> %s" % (
+                    label, names.collection(col_a.parent) if col_a.parent else "none",
+                    names.collection(col_b.parent) if col_b.parent else "none")
             for f in export_fields(cb):
                 in_a, in_b = va.slot(col_a, f) is not None, vb.slot(col_b, f) is not None
                 if not in_a and not in_b:
@@ -1105,13 +1100,23 @@ def cmd_diff(args):
                 y = vb.read(col_b, f) if in_b else None
                 if in_a == in_b and x == y:
                     continue
-                show = lambda v, there, vault: show_value(vault, names, f, v) if there else "(from parent)"
-                print("%s %s: %s -> %s" % (label, names.field(f.key), show(x, in_a, va), show(y, in_b, vb)))
-                n += 1
+                a_text = show_value(va, names, f, x) if in_a else "(from parent)"
+                b_text = show_value(vb, names, f, y) if in_b else "(from parent)"
+                yield cname, "%s %s: %s -> %s" % (label, names.field(f.key), a_text, b_text)
         for col_a in ca.collections:
             if col_a.key not in cb.by_collection:
-                print("%s/%s: only in %s" % (names.cls(ckey), names.collection(col_a.key), args.file))
-                n += 1
+                yield cname, "%s/%s: only in %s" % (cname, names.collection(col_a.key), a_name)
+
+
+def cmd_diff(args):
+    """The values that differ between two files (a mod's and the game's, say)."""
+    _a, va, _na = load(args.file, extra_names(args))
+    _b, vb, names = load(args.other, extra_names(args))  # names from the second file's folders
+    want = {find_class(vb, c).key for c in args.cls} if args.cls else None
+    n = 0
+    for _cls, line in diff_vaults(va, vb, names, want, args.file, args.other):
+        print(line)
+        n += 1
     sys.stdout.flush()
     print("(%d difference%s)" % (n, "" if n == 1 else "s"), file=sys.stderr)
     return 0

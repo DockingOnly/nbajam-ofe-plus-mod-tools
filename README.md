@@ -26,7 +26,9 @@
 | 🧍 **`attribdb.py`** | How each player looks: body, head size, jersey cut, shoes and uniforms (`attribdb_big.ast`, EA's attribute database) |
 | 🎨 **`xenos_tex.py`** | Textures: export to PNG under the names the game replaces them by, turn a PNG into a DDS, or import one back into an archive in the Xbox 360's own formats |
 | 📦 **`bgfa.py`** | The game's `.ast` archives: list, extract and rebuild them (`refpack.py` does EA's RefPack compression for it) |
-| ✅ **`mod_check.py`** | Checks a mod before you play it: files the game can't read, textures named after no texture, a `base` that isn't there |
+| 🔎 **`mod_find.py`** | Finds a word anywhere: textures, players and teams, the game's text, how players look, file names |
+| 🧍‍♂️ **`mod_player.py`** | One player in one place: his record, his looks and the textures he wears, and who else wears them; exports his textures to edit |
+| ✅ **`mod_check.py`** | Checks a mod before you play it (files the game can't read, textures named after no texture, a `base` that isn't there) and sums up what it changes |
 | 🎁 **`mod_pack.py`** | Packs your mod into one zip to share: players add it with the launcher's Add a mod |
 | 🧩 **`mod_import.py`** | Turns a PS3 mod (johnz1's 1990s, 2020s and Legends editions) into an OFE+ mod; the launcher's Add a mod runs it, and `ps3_pkg.py` reads the PS3 packages for it |
 
@@ -108,7 +110,38 @@ It lists what would stop the mod working as you meant: a `mod.toml` that doesn't
 that isn't there; an archive, database or XML file the game can't read; a texture named after no
 texture (a misspelling replaces nothing, and the game says nothing about it), or a DDS in a format
 the game doesn't take. It also notes the files that are new rather than replacing the game's, and the ones that are
-the same as the game's (they can go).
+the same as the game's (they can go), and ends with what the mod changes in the databases (how
+many players, teams and strings, which looks) against its base or the game.
+
+### Finding what to change
+
+```
+python tools/mod_find.py kobe
+python tools/mod_player.py show "Kobe Bryant"
+```
+
+`mod_find.py` looks for a word everywhere at once: textures (by the name `textures/` replaces
+them by, with their size and archive), how players look (the attribute database), `bounce.db`'s
+records (players, teams, the Jam Store, Road Trip), the game's text and its file names.
+`--only text` (or `textures`, `looks`, `records`, `files`) narrows it.
+
+`mod_player.py` puts one player together from the three places he's kept: his record in
+`bounce.db` (team, number, height, ratings), his looks in `attribdb_big.ast` (body, head, jersey
+cut, head size) and the textures his uniforms name (face, skin, jersey, shoes). `show` also says
+who else wears each texture or shares his looks (the PS3 mods' new players borrow an existing
+player's looks, so changing those changes both), and `export` writes his textures as PNGs named
+for `textures/`, ready to edit:
+
+```
+python tools/mod_player.py export "Kobe Bryant" -o work
+python tools/mod_player.py list --team LAL
+```
+
+A player is named as "First Last", part of it, his looks key (`kobe_bryant`) or his record
+number. A face texture is a sheet of photos of the face (expressions and angles) that the game
+switches between: edit every one. With `--mod` all three tools read a mod as the game does (its
+files over its base's over the game's, and its `textures/`): `mod_player.py show "Luka Doncic"
+--mod 2020s` shows the 2020s mod's Luka wearing Chris Kaman's looks, with the mod's face in them.
 
 ### Rosters, ratings, the Jam Store and Road Trip
 
@@ -140,6 +173,12 @@ only the cells you changed are written:
 ```
 python tools/tdb.py export mods/my-mod/data/xenon/database/bounce.db player -o players.csv
 python tools/tdb.py import mods/my-mod/data/xenon/database/bounce.db player players.csv
+```
+
+`diff` lists what a file changes against another, record by record (strings by their id):
+
+```
+python tools/tdb.py diff game/data/xenon/database/bounce.db mods/my-mod/data/xenon/database/bounce.db
 ```
 
 - **`team`**: `City`, `Name`, `Abbreviation`, `PrimaryColour` and `SecondaryColour` (0xRRGGBB as
@@ -193,7 +232,7 @@ copy game\data\xenon\bigs\attribdb_big.ast mods\my-mod\data\xenon\bigs\
 ```
 
 A player's entry is named by his `AttribKey` in `bounce.db` (`dwayne_wade`; the one ending in
-`_r` is his reflection on the floor). `list` finds names, `get` shows a player, and `--follow`
+`_r` is his reflection on the floor); `mod_player.py show` gives it, with all his looks at once. `list` finds names, `get` shows a player, and `--follow`
 shows what the values point to, here his two uniforms (away, then home):
 
 ```
