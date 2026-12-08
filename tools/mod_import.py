@@ -31,7 +31,8 @@ What happens to each file of the mod's data/ (PS3 data/ps3/... maps to data/xeno
 - the roster-update archives at the root of USRDIR (rend_roster_update_big.ast and friends),
   which the game looks for on its update drive, are converted whole.
 
-Everything left out or kept is listed in mods/<id>/import_report.txt.
+Everything left out or kept is listed in mods/<id>/import_report.txt. mod.toml gets a saves folder
+per version of the mod (`saves`), since a PS3 mod's saves don't carry over to its next version.
 
     python tools/mod_import.py NBA_JAM_1990s_On_Fire_Edition_v1.1_by_johnz1.zip
     python tools/mod_import.py Part_1.pkg Part_2.pkg --id 1990s --force
@@ -451,6 +452,32 @@ def guess_id(title, title_id):
     return t[:24] or re.sub(r"[^a-z0-9]+", "", title_id.lower()) or "mod"
 
 
+def read_mod_toml(path):
+    """A mod.toml's keys, or {} when there is none (or it can't be read)."""
+    try:
+        import tomllib
+        with open(path, "rb") as f:
+            return tomllib.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def saves_folder(out_dir, mod_id, version, title_id, made_from):
+    """The folder under Documents\\nbajam\\mods this import's saves go in (mod.toml's `saves`).
+
+    Each version of a PS3 mod is a game of its own there, with its own title ID, and its saves
+    don't carry over to the next version (the mods' release notes say so). So each version gets
+    its own folder, "<id>_v<version>". Importing the version that is already installed again
+    keeps the folder it had; mods imported before `saves` existed kept theirs in "<id>"."""
+    old = read_mod_toml(os.path.join(out_dir, "mod.toml"))
+    if old and old.get("made_from") == made_from:
+        return old.get("saves") or mod_id
+    suffix = ("v" + version) if version else title_id
+    if not suffix:
+        return mod_id
+    return re.sub(r"[^A-Za-z0-9._-]+", "_", "%s_%s" % (mod_id, suffix)).rstrip(". ")
+
+
 # ---------------------------------------------------------------- the import
 
 def import_mod(src, base_root, out_dir, report, verbose=False, progress=None):
@@ -602,6 +629,8 @@ def finish_import(args, game, progress):
     name = args.name or title or mod_id
     version = args.version or str(sfo.get("APP_VER") or sfo.get("VERSION") or "").lstrip("0") or ""
     author = args.author if args.author is not None else guess_author(args.source)
+    made_from = ("PS3 %s %s" % (sfo.get("TITLE_ID", ""), sfo.get("APP_VER", ""))).strip()
+    saves = saves_folder(out_dir, mod_id, version, sfo.get("TITLE_ID", ""), made_from)
 
     tmp = out_dir + ".importing"
     if os.path.exists(tmp):
@@ -619,7 +648,9 @@ def finish_import(args, game, progress):
             f.write("version = %s\n" % q(version))
         if author:
             f.write("author = %s\n" % q(author))
-        f.write("made_from = %s\n" % q(("PS3 %s %s" % (sfo.get("TITLE_ID", ""), sfo.get("APP_VER", ""))).strip()))
+        f.write("made_from = %s\n" % q(made_from))
+        # Saves per version, see saves_folder.
+        f.write("saves = %s\n" % q(saves))
     report.write(os.path.join(tmp, "import_report.txt"),
                  "Imported %s (%s) with tools/mod_import.py in %.0f s, %.1f MB written." % (
                      ", ".join(os.path.basename(os.path.normpath(x)) for x in args.source), name, secs,
@@ -632,6 +663,7 @@ def finish_import(args, game, progress):
         print("  %-14s %d" % (k, report.counts[k]))
     print("see %s" % os.path.join(out_dir, "import_report.txt"))
     progress(100, "Done")
+    print("saves go in Documents\\nbajam\\mods\\%s" % saves)
     print("mod id: %s" % mod_id, flush=True)
     return 0
 

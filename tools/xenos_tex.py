@@ -13,10 +13,17 @@ stored little-endian on both consoles; the 360 swaps them back when it reads), s
 re-laying out the same blocks. For a texture the mod didn't change, the result is byte-identical
 to the 360 game's own file; tools/mod_import.py uses that to keep the base game's copy.
 
-    python tools/xenos_tex.py info FILE        describe an XPR2, GTF or DDS texture
-    python tools/xenos_tex.py export TEX... [-o DIR]
+    python tools/xenos_tex.py info FILE...     describe an XPR2, GTF or DDS texture, or list an
+                                               archive's (.ast) textures
+    python tools/xenos_tex.py export FILE... [-o DIR] [--only TEXT]
                                                an XPR2 (or GTF, DDS) texture as a PNG beside it,
-                                               or in DIR (the base level, at its real size)
+                                               or in DIR (the base level, at its real size). An
+                                               archive (.ast): all its textures (those whose
+                                               name has TEXT), into DIR, each named as a mod's
+                                               textures folder replaces it
+    python tools/xenos_tex.py dds PNG... [-o DIR] [--format dxt1|dxt5]
+                                               a PNG as a DDS, DXT-compressed (DXT5 if it has
+                                               transparency), for a mod's textures folder
     python tools/xenos_tex.py import PNG --like ORIGINAL.xpr -o OUT.xpr [--format F]
                                                a PNG back to an XPR2 laid out like ORIGINAL:
                                                the same format (or dxt1/dxt3/dxt5/argb8), mip
@@ -31,9 +38,19 @@ Together with tools/bgfa.py (extract, then rebuild) this changes a texture insid
     python tools/xenos_tex.py import x/NAME.png --like x/NAME.xpr -o x/NAME.xpr
     python tools/bgfa.py rebuild ARCHIVE x -o mods/<id>/<the archive's path>
 
+A mod can also replace a texture without touching the archive: the game loads
+mods/<id>/textures/<name>.png (or .dds) in its place (src/nbajam_textures.cpp). The name is the
+texture's own for in-game textures (kobe_bryant_home_head_dif), and for the front end's, whose
+textures are all named "strName", the CRC-32 of the archive entry as eight hex digits
+(texture_name). `export` on an archive writes PNGs named that way:
+
+    python tools/xenos_tex.py export game/extracted/data/xenon/bigs/ge_player_big.ast --only kobe -o x
+    (edit x/kobe_bryant_home_head_dif.png, then copy it to mods/<id>/textures/)
+
 DXT compression here is a plain, quick encoder: fine for art, a little softer than EA's.
 """
 import argparse
+import math
 import os
 import struct
 import sys
@@ -731,14 +748,48 @@ def resize(rgba, w, h, nw, nh):
     return bytes(out)
 
 
+def texture_name(data):
+    """The name a mod's textures folder replaces this XPR2 texture by: its own (lower case), or
+    for the front end's, all named "strName", the CRC-32 of the whole entry as eight hex digits
+    (src/nbajam_textures.cpp works it out the same way)."""
+    name = Xpr2(data).name.decode("latin1")
+    if name and name != "strName":
+        return name.lower()
+    return "%08x" % zlib.crc32(data)
+
+
+def archive_textures(path, only=None):
+    """(entry, data, name) for each texture in an .ast archive whose name has `only`."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import bgfa
+    for e in bgfa.Archive.load(path).entries:
+        if only and only.lower() not in (e.name or "").lower() and e.name:
+            continue
+        data = e.data
+        if data[:4] != b"XPR2":
+            continue
+        try:
+            name = texture_name(data)
+        except ValueError:
+            continue
+        if only and only.lower() not in name:
+            continue
+        yield e, data, name
+
+
+def is_archive(path):
+    with open(path, "rb") as f:
+        return f.read(8) == b"BGFA1.05"
+
+
 def describe(data):
     if data[:4] == b"XPR2":
         x = Xpr2(data)
         return ("XPR2 %s %dx%d tiled=%d max_level=%d packed=%d mip_addr=0x%x hsz=0x%x dsz=0x%x "
-                "len=0x%x name=%r fetch=%s" % (x.fmt or hex(x.xformat), x.width, x.height,
-                                              x.tiled, x.max_level, x.packed, x.mip_address,
-                                              x.hsz, x.dsz, len(data), x.name,
-                                              " ".join("%08x" % v for v in x.fetch)))
+                "len=0x%x name=%r fetch=%s; a mod replaces it with textures/%s.png" % (
+                    x.fmt or hex(x.xformat), x.width, x.height, x.tiled, x.max_level, x.packed,
+                    x.mip_address, x.hsz, x.dsz, len(data), x.name,
+                    " ".join("%08x" % v for v in x.fetch), texture_name(data)))
     t = read_ps3(data)
     return "%s %s %dx%d levels=%d" % ("DDS" if data[:4] == b"DDS " else "GTF", t.fmt, t.width,
                                       t.height, len(t.levels))
@@ -746,14 +797,48 @@ def describe(data):
 
 def cmd_info(args):
     for path in args.files:
+        if is_archive(path):
+            n = 0
+            for _e, data, name in archive_textures(path, args.only):
+                x = Xpr2(data)
+                print("%-40s %4dx%-4d %s" % (name, x.width, x.height, x.fmt or hex(x.xformat)))
+                n += 1
+            sys.stdout.flush()
+            print("(%s: %d textures)" % (path, n), file=sys.stderr)
+            continue
         with open(path, "rb") as f:
             print("%s: %s" % (path, describe(f.read())))
     return 0
 
 
+def write_texture_png(tex, out):
+    rgba, pw, _ph = decode_rgba(tex)
+    w, h = tex.width, tex.height
+    if (w, h) != (pw, _ph):
+        rgba = b"".join(rgba[y * pw * 4:y * pw * 4 + w * 4] for y in range(h))
+    os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
+    write_png(out, rgba, w, h)
+
+
 def cmd_export(args):
     bad = 0
     for path in args.files:
+        if is_archive(path):
+            out_dir = args.out or os.path.splitext(os.path.basename(path))[0]
+            n = 0
+            for _e, data, name in archive_textures(path, args.only):
+                try:
+                    tex = read_xpr2(data)
+                except ValueError as ex:
+                    print("skip %s: %s" % (name, ex))
+                    bad += 1
+                    continue
+                out = os.path.join(out_dir, name + ".png")
+                write_texture_png(tex, out)
+                print("%s %dx%d -> %s" % (tex.fmt, tex.width, tex.height, out))
+                n += 1
+            print("%s: %d textures" % (path, n))
+            continue
         with open(path, "rb") as f:
             data = f.read()
         try:
@@ -762,16 +847,53 @@ def cmd_export(args):
             print("skip %s: %s" % (path, ex))
             bad += 1
             continue
-        rgba, pw, _ph = decode_rgba(tex)
-        w, h = tex.width, tex.height
-        if (w, h) != (pw, _ph):
-            rgba = b"".join(rgba[y * pw * 4:y * pw * 4 + w * 4] for y in range(h))
         name = os.path.splitext(os.path.basename(path))[0] + ".png"
         out = os.path.join(args.out or os.path.dirname(os.path.abspath(path)), name)
-        os.makedirs(os.path.dirname(out), exist_ok=True)
-        write_png(out, rgba, w, h)
-        print("%s: %s %dx%d -> %s" % (path, tex.fmt, w, h, out))
+        write_texture_png(tex, out)
+        hint = ""
+        if data[:4] == b"XPR2":
+            hint = "; a mod replaces it with textures/%s.png" % texture_name(data)
+        print("%s: %s %dx%d -> %s%s" % (path, tex.fmt, tex.width, tex.height, out, hint))
     return 1 if bad else 0
+
+
+def write_dds(path, tex):
+    """A DDS of `tex`'s levels (DXT1/3/5 or argb8)."""
+    fourcc = {"dxt1": b"DXT1", "dxt3": b"DXT3", "dxt5": b"DXT5"}.get(tex.fmt)
+    flags = 0x1 | 0x2 | 0x4 | 0x1000 | (0x20000 if len(tex.levels) > 1 else 0)
+    flags |= 0x80000 if fourcc else 0x8
+    first = len(tex.levels[0])
+    pitch_or_size = first if fourcc else tex.width * 4
+    hdr = struct.pack("<4s7I44x", b"DDS ", 124, flags, tex.height, tex.width, pitch_or_size, 0,
+                      len(tex.levels))
+    if fourcc:
+        pf = struct.pack("<II4s5I", 32, 0x4, fourcc, 0, 0, 0, 0, 0)
+    else:
+        pf = struct.pack("<II4s5I", 32, 0x41, b"\0\0\0\0", 32, 0xFF0000, 0xFF00, 0xFF, 0xFF000000)
+    caps = 0x1000 | (0x400008 if len(tex.levels) > 1 else 0)
+    hdr += pf + struct.pack("<5I", caps, 0, 0, 0, 0)
+    assert len(hdr) == 128
+    with open(path, "wb") as f:
+        f.write(hdr)
+        for level in tex.levels:
+            f.write(level)
+
+
+def cmd_dds(args):
+    to_file = bool(args.out) and args.out.lower().endswith(".dds")  # -o NAME.dds: that file
+    if to_file and len(args.pngs) > 1:
+        raise SystemExit("-o %s names one file, for one PNG; give a folder for several" % args.out)
+    for png in args.pngs:
+        rgba, w, h = read_png(png)
+        fmt = args.format or ("dxt5" if any(a != 255 for a in rgba[3::4]) else "dxt1")
+        levels = 1 + int(math.log2(max(w, h))) if w and h else 1
+        tex = Texture(fmt, w, h, encode(fmt, rgba, w, h, levels))
+        out = args.out if to_file else os.path.join(
+            args.out or os.path.dirname(os.path.abspath(png)), os.path.splitext(os.path.basename(png))[0] + ".dds")
+        os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
+        write_dds(out, tex)
+        print("%s: %s %dx%d, %d levels -> %s" % (png, fmt, w, h, len(tex.levels), out))
+    return 0
 
 
 def cmd_import(args):
@@ -798,10 +920,19 @@ def cmd_import(args):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
-    p = sub.add_parser("info"); p.add_argument("files", nargs="+"); p.set_defaults(fn=cmd_info)
+    p = sub.add_parser("info"); p.add_argument("files", nargs="+")
+    p.add_argument("--only", help="an archive's textures whose name has this")
+    p.set_defaults(fn=cmd_info)
     p = sub.add_parser("export"); p.add_argument("files", nargs="+")
-    p.add_argument("-o", "--out", help="folder for the PNGs (default: beside each texture)")
+    p.add_argument("-o", "--out", help="folder for the PNGs (default: beside each texture; for "
+                   "an archive, a folder named after it)")
+    p.add_argument("--only", help="an archive's textures whose name has this")
     p.set_defaults(fn=cmd_export)
+    p = sub.add_parser("dds"); p.add_argument("pngs", nargs="+")
+    p.add_argument("-o", "--out", help="the DDS file (NAME.dds, for one PNG) or a folder for them "
+                   "(default: beside each PNG)")
+    p.add_argument("--format", choices=["dxt1", "dxt3", "dxt5"])
+    p.set_defaults(fn=cmd_dds)
     p = sub.add_parser("import"); p.add_argument("png")
     p.add_argument("--like", required=True, help="the XPR2 it replaces")
     p.add_argument("-o", "--out", required=True)

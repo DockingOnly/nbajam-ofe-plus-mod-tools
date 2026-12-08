@@ -23,6 +23,7 @@ that's how they're given. A name the tool doesn't know still works: `hash TEXT` 
     python tools/attribdb.py set FILE CLASS COLLECTION FIELD=VALUE... [-o OUT]
     python tools/attribdb.py export FILE CLASS [-o CSV]
     python tools/attribdb.py import FILE CLASS CSV [-o OUT]
+    python tools/attribdb.py diff FILE OTHER [CLASS...]     the values that differ (a mod's changes)
     python tools/attribdb.py check FILE...                  decode everything, rebuild, compare
     python tools/attribdb.py hash TEXT...
 
@@ -1070,6 +1071,52 @@ def cmd_export(args):
         print("%s: %d collections, %d fields" % (args.output, len(cls.collections), len(fields)))
 
 
+def cmd_diff(args):
+    """The values that differ between two files (a mod's and the game's, say)."""
+    _a, va, _na = load(args.file, extra_names(args))
+    _b, vb, names = load(args.other, extra_names(args))  # names from the second file's folders
+    want = None
+    if args.cls:
+        want = {find_class(vb, c).key for c in args.cls}
+    n = 0
+    for ckey, cb in vb.classes.items():
+        if want is not None and ckey not in want:
+            continue
+        ca = va.classes.get(ckey)
+        if ca is None:
+            print("%s: only in %s" % (names.cls(ckey), args.other))
+            continue
+        for col_b in cb.collections:
+            col_a = ca.by_collection.get(col_b.key)
+            label = "%s/%s" % (names.cls(ckey), names.collection(col_b.key))
+            if col_a is None:
+                print("%s: only in %s" % (label, args.other))
+                n += 1
+                continue
+            if col_a.parent != col_b.parent:
+                print("%s: parent %s -> %s" % (label, names.collection(col_a.parent) if col_a.parent else "none",
+                                               names.collection(col_b.parent) if col_b.parent else "none"))
+                n += 1
+            for f in export_fields(cb):
+                in_a, in_b = va.slot(col_a, f) is not None, vb.slot(col_b, f) is not None
+                if not in_a and not in_b:
+                    continue
+                x = va.read(col_a, f) if in_a else None
+                y = vb.read(col_b, f) if in_b else None
+                if in_a == in_b and x == y:
+                    continue
+                show = lambda v, there, vault: show_value(vault, names, f, v) if there else "(from parent)"
+                print("%s %s: %s -> %s" % (label, names.field(f.key), show(x, in_a, va), show(y, in_b, vb)))
+                n += 1
+        for col_a in ca.collections:
+            if col_a.key not in cb.by_collection:
+                print("%s/%s: only in %s" % (names.cls(ckey), names.collection(col_a.key), args.file))
+                n += 1
+    sys.stdout.flush()
+    print("(%d difference%s)" % (n, "" if n == 1 else "s"), file=sys.stderr)
+    return 0
+
+
 def cmd_import(args):
     a, vault, names = load(args.file, extra_names(args))
     cls = find_class(vault, args.cls)
@@ -1257,6 +1304,11 @@ def main(argv=None):
     p.add_argument("csv")
     p.add_argument("-o", "--output", help="write here (default: FILE itself)")
     p.set_defaults(func=cmd_import)
+    p = sub.add_parser("diff", help="the values that differ between two files")
+    p.add_argument("file")
+    p.add_argument("other")
+    p.add_argument("cls", metavar="CLASS", nargs="*", help="only these classes")
+    p.set_defaults(func=cmd_diff)
     p = sub.add_parser("check", help="decode everything, rebuild, compare byte for byte")
     p.add_argument("file", nargs="+")
     p.set_defaults(func=cmd_check)

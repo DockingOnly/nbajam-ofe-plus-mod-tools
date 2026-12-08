@@ -24,8 +24,9 @@
 |---|---|
 | 🏀 **`tdb.py`** | Teams, players, ratings, the Jam Store, Road Trip and Remix (`bounce.db`), and the game's text (`eng_us.db`): EA's TDB databases, read and written |
 | 🧍 **`attribdb.py`** | How each player looks: body, head size, jersey cut, shoes and uniforms (`attribdb_big.ast`, EA's attribute database) |
-| 🎨 **`xenos_tex.py`** | Textures: export to PNG, edit, import back in the Xbox 360's own formats |
+| 🎨 **`xenos_tex.py`** | Textures: export to PNG under the names the game replaces them by, turn a PNG into a DDS, or import one back into an archive in the Xbox 360's own formats |
 | 📦 **`bgfa.py`** | The game's `.ast` archives: list, extract and rebuild them (`refpack.py` does EA's RefPack compression for it) |
+| ✅ **`mod_check.py`** | Checks a mod before you play it: files the game can't read, textures named after no texture, a `base` that isn't there |
 | 🧩 **`mod_import.py`** | Turns a PS3 mod (johnz1's 1990s, 2020s and Legends editions) into an OFE+ mod; the launcher's Add a mod runs it, and `ps3_pkg.py` reads the PS3 packages for it |
 
 Plain Python, nothing to install. Every tool lists its commands with `--help`, and the top of
@@ -37,8 +38,8 @@ each file describes the format it reads.
    ([how](https://github.com/DockingOnly/nbajam-ofe-plus#get-started)).
 2. **Download** the [latest mod tools](https://github.com/DockingOnly/nbajam-ofe-plus-mod-tools/releases/latest)
    and unzip them into your NBA Jam OFE+ folder, the one with `nbajam.exe`. They go in its
-   `tools` folder, over the copies the game came with (these are the same or newer, and the
-   launcher's Add a mod keeps working).
+   `tools` folder, beside the PS3 mod importer the game comes with (the copies here are the same
+   or newer, and the launcher's Add a mod keeps working).
 3. **Open a terminal in that folder** (in Explorer: right-click, Open in Terminal). The game
    comes with its own Python, so this works with nothing installed:
 
@@ -62,6 +63,7 @@ mods/
         data/
             common/...    files laid out exactly as in game\data\common
             xenon/...     and game\data\xenon
+        textures/         pictures that replace the game's textures by name
 ```
 
 `mod.toml` is optional and describes the mod:
@@ -76,11 +78,33 @@ Choose the mod in the game (Help and Options > Settings > MODS) or with `mod = "
 `nbajam.toml`. The game reads it when it starts, so restart it after changing the mod. Each mod
 keeps its own saves.
 
+Two more settings, both optional:
+
+```toml
+base = "2020s"          # this mod goes on top of mods/2020s
+saves = "my-mod-v2"     # its progress goes in Documents\nbajam\mods\my-mod-v2
+```
+
+A mod with a `base` holds only its own files: choosing it plays the base mod with them on top.
+`saves` is for a new version whose saves wouldn't work with the last one's.
+
 - **Any file of the game** can be replaced by a file of the same name at the same place under
   `data/`. Files are replaced whole: start from a copy of the game's file and change that.
 - **New files** (ones the game doesn't have) work only in `data/common`, `data/xenon/bigs`,
   `genbigs`, `config`, `fe` and `scrape`, and the roster-update archives
   (`rend_roster_update_big.ast`, `db_roster_update_big.ast`) at the top of the mod.
+- **Any texture**, by a `.png` or `.dds` in `textures/` named after it ([Textures](#textures)).
+
+Before playing it, check it:
+
+```
+python tools/mod_check.py mods/my-mod
+```
+
+It lists what would stop the mod working as you meant: a `mod.toml` that doesn't read or a `base`
+that isn't there; an archive, database or XML file the game can't read; a texture named after no
+texture (a misspelling replaces nothing, and the game says nothing about it), or a DDS in a format
+the game doesn't take. It also notes the files that are new rather than replacing the game's.
 
 ### Rosters, ratings, the Jam Store and Road Trip
 
@@ -203,14 +227,57 @@ python tools/attribdb.py import mods/my-mod/data/xenon/bigs/attribdb_big.ast ge_
 
 Entries are changed in place: new ones can't be added, so a player your mod adds borrows an
 existing entry through his `AttribKey` (change that entry if no one else in your mod uses it).
-Names the tool doesn't know show as hex (`0x225fe9ba`) and are given that way. The textures
-themselves (`KOBE_BRYANT_HOME_HEAD_DIF`, `DAL_CURRENT_HOME_CM`) are in
-`data/xenon/bigs/ge_player_big.ast`, changed as below.
+Names the tool doesn't know show as hex (`0x225fe9ba`) and are given that way.
+`python tools/attribdb.py diff game/data/xenon/bigs/attribdb_big.ast mods/my-mod/data/xenon/bigs/attribdb_big.ast`
+lists every value your mod changed (add class names, like `ge_gen3player`, to see only those).
+The textures themselves (`kobe_bryant_home_head_dif`, `dal_current_home_cm`) are changed as
+below.
 
 ### Textures
 
-For example the main menu's tip banner, the only texture of
-`fe/bounce/screens/menus/mainmenu.ast`:
+Export the textures of the archive that has the one you want, as pictures named the way the game
+asks for them. For example the main menu's tip banner:
+
+```
+python tools/xenos_tex.py export game/data/xenon/fe/bounce/screens/menus/mainmenu.ast -o work
+```
+
+That writes `work/50b60717.png`. Edit it in any image editor and save it in your mod's
+`textures` folder under the same name:
+
+```
+mods/my-mod/textures/50b60717.png
+```
+
+The next time the game starts with the mod, it shows your picture in place of its own. This needs
+NBA Jam OFE+ newer than 1.0.6. In-game textures go by their names
+(`game/data/xenon/bigs/ge_player_big.ast` holds the players' heads and uniforms:
+`kobe_bryant_home_head_dif`, `dal_current_home_cm`); front-end ones (`game/data/xenon/fe/...`)
+have none, so they go by eight hex digits that `export` works out. `python tools/xenos_tex.py
+info ARCHIVE` lists an archive's textures with their names and sizes, and `--only NAME` exports
+just one.
+
+- **Size:** any, up to 8192 a side; it needn't match the original. A texture wrapped around a
+  shape (a jersey, a face) has to keep the original's layout, so scale it up rather than
+  rearrange it.
+- **PNG** is stored uncompressed, 4 bytes a texel: fine for a few. For many or big textures,
+  **DDS** (DXT1, DXT3 or DXT5) takes a quarter to an eighth of the memory:
+  `python tools/xenos_tex.py dds work/50b60717.png -o mods/my-mod/textures/50b60717.dds` makes
+  one (DXT5 when the picture has transparency, else DXT1). Paint.NET and GIMP write them too.
+- **Only the full-size picture is used**: smaller versions in a DDS (mipmaps) are skipped for
+  now, so a big, fine pattern can shimmer where the game draws it small.
+- **Subfolders** are fine (`textures/jerseys/dal_current_home_cm.png`); each name only once.
+- **Which texture is that?** Start the game with `nbajam.exe --log_textures=true`: the log
+  (the newest `logs
+bajam_*.log`) names each texture as it loads, with its size, and each one
+  your mod replaced.
+- A mod with a `base` gets its base's textures too; yours wins where both have one.
+
+#### Inside an archive
+
+For a texture that doesn't change through `textures` (`--log_textures=true` doesn't list it),
+or a mod that must also play in 1.0.6 and older, change it inside its archive and put the
+archive in the mod:
 
 ```
 python tools/bgfa.py extract game/data/xenon/fe/bounce/screens/menus/mainmenu.ast -o work
