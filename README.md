@@ -81,7 +81,10 @@ author = "you"
 
 Choose the mod in the game (Help and Options > Settings > MODS) or with `mod = "my-mod"` in
 `nbajam.toml`. The game reads it when it starts, so restart it after changing the mod. Each mod
-keeps its own saves.
+keeps its own saves. While it runs, its name and version show in the window title
+("My Mod v1.0") and its name and author on the player's Discord status, and the game's Credits
+page gets a section for it ("Created by you") unless the mod's own
+`data/common/config/credits.txt` already names its author.
 
 Two more settings, both optional:
 
@@ -90,8 +93,10 @@ base = "2020s"          # this mod goes on top of mods/2020s
 saves = "my-mod-v2"     # its progress goes in Documents\nbajam\mods\my-mod-v2
 ```
 
-A mod with a `base` holds only its own files: choosing it plays the base mod with them on top.
-`saves` is for a new version whose saves wouldn't work with the last one's.
+A mod with a `base` holds only its own files: choosing it plays the base mod with them on top,
+and a file both have comes from yours. A base can have a base of its own, four deep at most.
+Without `saves` a mod keeps its base's progress (or, with no base, goes by its folder's name);
+set it for a new version whose saves wouldn't work with the last one's.
 
 - **Any file of the game** can be replaced by a file of the same name at the same place under
   `data/`. Files are replaced whole: start from a copy of the game's file and change that.
@@ -109,9 +114,11 @@ python tools/mod_check.py mods/my-mod
 It lists what would stop the mod working as you meant: a `mod.toml` that doesn't read or a `base`
 that isn't there; an archive, database or XML file the game can't read; a texture named after no
 texture (a misspelling replaces nothing, and the game says nothing about it), or a DDS in a format
-the game doesn't take. It also notes the files that are new rather than replacing the game's, and the ones that are
-the same as the game's (they can go), and ends with what the mod changes in the databases (how
-many players, teams and strings, which looks) against its base or the game.
+the game doesn't take. It also notes the files that are new rather than replacing the game's,
+and the ones that are the same as the game's (they can go), and ends with what the mod changes
+in the databases (how many players, teams and strings, which looks) against its base or the
+game. It reads the game in the folder's `game` (`--game FOLDER` names another), and so do the
+other tools.
 
 ### Finding what to change
 
@@ -158,7 +165,8 @@ python tools/tdb.py dump mods/my-mod/data/xenon/database/bounce.db --table playe
 
 `dump` lists the tables and their fields with each number's range; with `--table` it prints the
 records too. Table and field names come from the game's `bounce-meta.xml`, which the tool finds
-by itself. Then change what you want:
+by itself; the four-letter names the file itself uses (`mCJj`, `drTv`) work too. Then change
+what you want:
 
 ```
 python tools/tdb.py find mods/my-mod/data/xenon/database/bounce.db "Bibby"
@@ -311,8 +319,7 @@ just one.
   now, so a big, fine pattern can shimmer where the game draws it small.
 - **Subfolders** are fine (`textures/jerseys/dal_current_home_cm.png`); each name only once.
 - **Which texture is that?** Start the game with `nbajam.exe --log_textures=true`: the log
-  (the newest `logs
-bajam_*.log`) names each texture as it loads, with its size, and each one
+  (the newest `logs\nbajam_*.log`) names each texture as it loads, with its size, and each one
   your mod replaced.
 - A mod with a `base` gets its base's textures too; yours wins where both have one.
 
@@ -361,7 +368,11 @@ window): it's copied into their `mods` folder and chosen for the next start. Unz
   says so if it's missing. A zip may also hold both, each in its own folder.
 - **Any zip with a mod in it works**, not just ones `mod_pack.py` made: a folder with `mod.toml`,
   `data` or `textures`, at the top of the zip or up to three folders down. So a GitHub
-  "Download ZIP" of a repository with your mod in `mods/my-mod` can be added directly.
+  "Download ZIP" of a repository with your mod in `mods/my-mod` can be added directly. A mod at
+  the very top of a zip is named after the zip.
+- **From a command line**, `python tools/mod_import.py my-mod-1.0.zip` adds it as the launcher
+  does. A zip whose file names would land outside the mod's folder is refused, with nothing
+  written.
 - **A mod imported from a PS3 mod** (johnz1's) is its author's work: share it only with their OK.
   Players can import the PS3 download themselves.
 
