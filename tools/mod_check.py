@@ -20,6 +20,7 @@ are errors. The game's files come from game/extracted (the repository) or game/ 
 folder); --game names another.
 """
 import argparse
+import filecmp
 import glob
 import os
 import struct
@@ -265,6 +266,9 @@ def main(argv=None):
         shown = rel(p, mod_dir)
         if shown.lower() in game_files:
             replaced += 1
+            game_file = os.path.join(args.game, *shown.split("/"))
+            if os.path.getsize(p) == os.path.getsize(game_file) and filecmp.cmp(p, game_file, shallow=False):
+                r.note("%s: the same as the game's; it can go (tools/mod_pack.py leaves it out)" % shown)
         else:
             new += 1
             r.note("%s: a new file (the game has none at that path); only read if something "

@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Import a PlayStation 3 NBA JAM: On Fire Edition mod into a mod folder for this port.
 
+(An NBA Jam OFE+ mod's own zip, as tools/mod_pack.py makes it, or its folder, is added as it is:
+tools/mod_pack.py says how. The launcher's Add a mod runs this script for both kinds.)
+
 Input is the mod as downloaded: its .zip, its .pkg files (Part_1 and Part_2), or a folder holding
 them, read directly with tools/ps3_pkg.py (no RPCS3). An installed PS3 game folder (the one
 holding USRDIR and PARAM.SFO, e.g. rpcs3/dev_hdd0/game/<TITLE ID>) works too. Output is
@@ -50,6 +53,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bgfa  # noqa: E402
+import mod_pack  # noqa: E402
 import ps3_pkg  # noqa: E402
 import tdb  # noqa: E402
 import xenos_tex as xt  # noqa: E402
@@ -371,7 +375,8 @@ def find_packages(sources):
         except zipfile.BadZipFile:
             raise SystemExit("%s is not a zip file (or is cut short: download it again)" % zp)
         if not names:
-            raise SystemExit("%s holds no .pkg files" % zp)
+            raise SystemExit("%s holds no mod: no .pkg files (a PS3 mod) and no mod.toml, data or "
+                             "textures folder (an NBA Jam OFE+ mod)" % zp)
         for n in names:
             found.append((os.path.basename(n).lower(), "%s:%s" % (os.path.basename(zp), os.path.basename(n)),
                           lambda zp=zp, n=n: ps3_pkg.Pkg(n, *ps3_pkg.open_zip_member(zp, n))))
@@ -394,7 +399,8 @@ def find_packages(sources):
                     elif f.lower().endswith(".zip"):
                         add_zip(os.path.join(dp, f))
             if len(found) == n:
-                raise SystemExit("%s holds no .pkg or .zip files and isn't a PS3 game folder" % src)
+                raise SystemExit("%s holds no mod: no .pkg or .zip files, no PS3 game folder and no "
+                                 "NBA Jam OFE+ mod (mod.toml, data or textures)" % src)
         elif low.endswith(".zip"):
             add_zip(src)
         elif low.endswith(".pkg"):
@@ -571,7 +577,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0],
                                  formatter_class=argparse.RawDescriptionHelpFormatter, epilog=__doc__)
     ap.add_argument("source", nargs="+",
-                    help="the mod's .zip, its .pkg files or a folder holding them; or its installed PS3 game folder")
+                    help="the mod's .zip, its .pkg files or a folder holding them; or its installed PS3 game "
+                         "folder; or an NBA Jam OFE+ mod's zip or folder")
     ap.add_argument("--id", help="mod folder name under mods/ (default: from the package's title)")
     ap.add_argument("--name", help="display name (default: the package's title)")
     ap.add_argument("--version", help="version (default: the package's)")
@@ -597,6 +604,10 @@ def main():
     if args.id is not None and os.path.exists(os.path.join(args.mods, args.id)) and not args.force:
         raise SystemExit("%s exists; use --force to replace it" % os.path.join(args.mods, args.id))
     progress = Progress(args.progress)
+    ofe_mods = mod_pack.find_mods(args.source)
+    if ofe_mods:   # an NBA Jam OFE+ mod: nothing to convert
+        print("mod kind: NBA Jam OFE+", flush=True)
+        return mod_pack.install(ofe_mods, args.mods, args.force, progress, args.id)
     pkgs = find_packages(args.source)
     work = None
     try:

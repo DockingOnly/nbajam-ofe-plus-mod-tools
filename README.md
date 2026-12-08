@@ -27,6 +27,7 @@
 | 🎨 **`xenos_tex.py`** | Textures: export to PNG under the names the game replaces them by, turn a PNG into a DDS, or import one back into an archive in the Xbox 360's own formats |
 | 📦 **`bgfa.py`** | The game's `.ast` archives: list, extract and rebuild them (`refpack.py` does EA's RefPack compression for it) |
 | ✅ **`mod_check.py`** | Checks a mod before you play it: files the game can't read, textures named after no texture, a `base` that isn't there |
+| 🎁 **`mod_pack.py`** | Packs your mod into one zip to share: players add it with the launcher's Add a mod |
 | 🧩 **`mod_import.py`** | Turns a PS3 mod (johnz1's 1990s, 2020s and Legends editions) into an OFE+ mod; the launcher's Add a mod runs it, and `ps3_pkg.py` reads the PS3 packages for it |
 
 Plain Python, standard library only. Every tool lists its commands with `--help`, and the top of
@@ -106,7 +107,8 @@ python tools/mod_check.py mods/my-mod
 It lists what would stop the mod working as you meant: a `mod.toml` that doesn't read or a `base`
 that isn't there; an archive, database or XML file the game can't read; a texture named after no
 texture (a misspelling replaces nothing, and the game says nothing about it), or a DDS in a format
-the game doesn't take. It also notes the files that are new rather than replacing the game's.
+the game doesn't take. It also notes the files that are new rather than replacing the game's, and the ones that are
+the same as the game's (they can go).
 
 ### Rosters, ratings, the Jam Store and Road Trip
 
@@ -299,6 +301,30 @@ the entries the folder has changed, so the folder may hold only those. In-game a
 (`data/xenon/bigs/*.ast`) name their textures (`work/CITYSCAPE_DIF.xpr`); front-end ones number
 them. `python tools/bgfa.py list ARCHIVE` shows what an archive holds. Big textures take a few
 seconds: the tools are plain Python.
+
+### Sharing your mod
+
+```
+python tools/mod_pack.py mods/my-mod
+```
+
+This checks the mod as `mod_check.py` does, then writes `my-mod-1.0.zip` (the version from your
+`mod.toml`; `-o FOLDER` puts it elsewhere). The zip holds one folder, `my-mod`, with your
+`mod.toml`, `data`, `textures` and any notes (`.txt`, `.md`) at its top. Files the same as the
+game's (or your base mod's) are left out, and so is what the game doesn't read, like a `.psd`
+next to your textures.
+
+Share the zip as it is. Players add it in the launcher, **Mods > Add a mod** (or a drop on its
+window): it's copied into their `mods` folder and chosen for the next start. Unzipping it into
+`mods` works too. Things to know:
+
+- **A mod on top of another** (`base` in `mod.toml`) needs that mod added first; the launcher
+  says so if it's missing. A zip may also hold both, each in its own folder.
+- **Any zip with a mod in it works**, not just ones `mod_pack.py` made: a folder with `mod.toml`,
+  `data` or `textures`, at the top of the zip or up to three folders down. So a GitHub
+  "Download ZIP" of a repository with your mod in `mods/my-mod` can be added directly.
+- **A mod imported from a PS3 mod** (johnz1's) is its author's work: share it only with their OK.
+  Players can import the PS3 download themselves.
 
 ### Bringing a PS3 mod over
 
