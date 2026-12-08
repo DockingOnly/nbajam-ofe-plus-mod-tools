@@ -63,13 +63,28 @@ name.
     python tools/tdb.py add FILE TABLE [--copy ROW] [--at N] FIELD=VALUE... [-o OUT]
     python tools/tdb.py export FILE TABLE [-o CSV]
     python tools/tdb.py import FILE TABLE CSV [-o OUT]
+    python tools/tdb.py sort FILE [-o OUT]       the string table: hashids from stringids,
+                                                records in hashid order
 
-ROW is a record number or FIELD=VALUE (the first record with that value). `set`, `add` and
-`import` write OUT, or FILE itself when -o is left out. A string that needs a character the
-table's Huffman tree lacks gets a new tree built from all of the table's strings (as EA's are:
-no code longer than 12 bits); --new-tree builds one anyway.
+ROW is a record number or FIELD=VALUE (the first record with that value). `set`, `add`,
+`import` and `sort` write OUT, or FILE itself when -o is left out. A string that needs a
+character the table's Huffman tree lacks gets a new tree built from all of the table's strings
+(as EA's are: no code longer than 12 bits); --new-tree builds one anyway.
+
+The string table (eng_us.db's LanguageStrings): the game finds a string by hashid, its hash of
+the stringid the game's screens ask for (string_hash in this file). Its records are kept in hashid
+order, as the game's own file has them (the game finds them in any order). Writing the table
+gives every record the hashid of its stringid and sorts the records, so record numbers can
+change; hashid isn't set by hand.
+
+    python tools/tdb.py add eng_us.db LanguageStrings stringid=TXT_MY_LINE "sourcetext=My line"
+
+adds a string where its hashid puts it. The string table's CSV `import` matches rows by
+stringid (its record column is ignored), and a row with a new stringid adds a string. Ids are
+matched without case, as the game does.
 """
 import argparse
+import bisect
 import csv
 import os
 import struct
@@ -107,6 +122,52 @@ def crc32(data, crc=0xFFFFFFFF):
     for b in data:
         crc = ((crc << 8) & 0xFFFFFFFF) ^ t[(crc >> 24) ^ b]
     return crc
+
+
+# ---------------------------------------------------------------- string ids
+
+# The string database's table and fields (eng_us-meta.xml: LanguageStrings, stringid, hashid,
+# sourcetext). The game's screens name a string by its stringid; the game hashes that and
+# finds the record whose hashid is the hash.
+STRINGS_TABLE, F_STRINGID, F_HASHID, F_SOURCETEXT = "GJCv", "VhAs", "jKhj", "bYbZ"
+
+
+def _crc_table_reflected():
+    t = []
+    for i in range(256):
+        c = i
+        for _ in range(8):
+            c = (c >> 1) ^ 0xEDB88320 if c & 1 else c >> 1
+        t.append(c)
+    return t
+
+
+_CRC_R = _crc_table_reflected()
+
+
+def string_hash(string_id):
+    """The game's hash of a string id (sub_824CF908, which LocalizationInterface calls): CRC-32
+    with the reflected polynomial 0xEDB88320, starting from 0 and not inverted, over the id's
+    bytes with bit 0x20 cleared. So letters count without case ("TXT_a" is "TXT_A"). The hashid
+    field holds the hash as its stored bits (the meta XML's range shows it less 2^31)."""
+    t = _CRC_R
+    crc = 0
+    for b in bytes_of(string_id) if isinstance(string_id, str) else string_id:
+        crc = t[(crc ^ (b & 0xDF)) & 0xFF] ^ (crc >> 8)
+    return crc
+
+
+def _longest_rising(values):
+    """The length of the longest non-decreasing subsequence: len(values) less this is how many
+    must move to sort them."""
+    tails = []
+    for v in values:
+        i = bisect.bisect_right(tails, v)
+        if i == len(tails):
+            tails.append(v)
+        else:
+            tails[i] = v
+    return len(tails)
 
 
 # ---------------------------------------------------------------- text
@@ -545,6 +606,49 @@ class Table:
         self.nvalid += 1
         return at
 
+    def reorder(self, order):
+        """Put the records in this order (a list of their old numbers)."""
+        where = {old: new for new, old in enumerate(order)}
+        self.records = [self.records[old] for old in order]
+        self.strings = {(where[r], fi): raw for (r, fi), raw in self.strings.items()}
+
+    # -- the string table (LanguageStrings)
+
+    @property
+    def is_strings(self):
+        names = {f.name for f in self.fields}
+        return F_STRINGID in names and F_HASHID in names
+
+    def string_problems(self):
+        """(records whose hashid isn't their stringid's hash, records that must move to be in
+        hashid order, groups of records the game can't tell apart (one hash, several records))."""
+        fid, fh = self.field(F_STRINGID), self.field(F_HASHID)
+        hashes = [self.raw(r, fh) for r in range(self.nrecords)]
+        wrong = [r for r in range(self.nrecords) if hashes[r] != string_hash(self.get(r, fid))]
+        groups = {}
+        for r in range(self.nrecords):
+            groups.setdefault(string_hash(self.get(r, fid)), []).append(r)
+        return wrong, self.nrecords - _longest_rising(hashes), [g for g in groups.values() if len(g) > 1]
+
+    def fix_strings(self):
+        """Give each string the hashid of its stringid and put the records in hashid order, as
+        the game's own database has them (the game looks strings up by hashid). Returns
+        (hashids changed, records moved). Raises ValueError when two records' ids hash alike:
+        the game would find only one of them."""
+        fid, fh = self.field(F_STRINGID), self.field(F_HASHID)
+        wrong, _, same = self.string_problems()
+        if same:
+            raise ValueError("%s: %s" % (self.label, "; ".join(
+                "%s hash alike, so the game can't tell them apart (ids are matched without case)"
+                % " and ".join(repr(self.get(r, fid)) for r in g) for g in same)))
+        for r in wrong:
+            self.set_raw(r, fh, string_hash(self.get(r, fid)))
+        hashes = [self.raw(r, fh) for r in range(self.nrecords)]
+        moved = self.nrecords - _longest_rising(hashes)
+        if moved:
+            self.reorder(sorted(range(self.nrecords), key=hashes.__getitem__))
+        return len(wrong), moved
+
     def find_row(self, spec):
         """A record number from "N" or "FIELD=VALUE"."""
         if "=" not in spec:
@@ -713,6 +817,19 @@ def cmd_check(args):
             bad += 1
             continue
         nstr = sum(len(t.strings) for t in db.tables)
+        for t in db.tables:
+            if t.is_strings:
+                wrong, moved, same = t.string_problems()
+                says = (["%d hashid%s not the stringid's hash" % (len(wrong), "s are" if len(wrong) > 1 else " is")]
+                        if wrong else []) + (
+                    ["%d record%s out of hashid order" % (moved, "s" if moved > 1 else "")] if moved else [])
+                if says:
+                    print("note %s: table %s: %s (the game finds a string by the hash of its "
+                          "stringid, in any order; `tdb.py sort` sets both as the 360 game's file "
+                          "has them)" % (path, t.name, ", ".join(says)))
+                for g in same:
+                    print("note %s: table %s: %s hash alike; the game finds only one of them" % (
+                        path, t.name, " and ".join(repr(t.get(r, t.field(F_STRINGID))) for r in g)))
         if out == data:
             print("ok   %s: %d tables, %d records, %d compressed strings" % (
                 path, len(db.tables), sum(t.nrecords for t in db.tables), nstr))
@@ -749,15 +866,6 @@ def cmd_get(args):
     return 0
 
 
-def cmd_set(args):
-    db = Database.load(args.file, args.meta)
-    t = db.table(args.table)
-    r = t.find_row(args.row)
-    set_fields(t, r, args.values, args.ignore_range)
-    save(db, t, args)
-    return 0
-
-
 def set_fields(t, r, values, ignore_range=False):
     t.ignore_range = ignore_range
     for a in values:
@@ -765,9 +873,30 @@ def set_fields(t, r, values, ignore_range=False):
             raise SystemExit("%s: expected FIELD=VALUE" % a)
         k, v = a.split("=", 1)
         f = t.field(k)
+        if t.is_strings and f.name == F_HASHID:
+            raise ValueError("%s: hashid is the hash of stringid and follows it; set stringid" % t.label)
         old = t.get(r, f)
         t.set(r, f, v)
         print("%s %d %s: %s -> %s" % (t.label, r, f.label, show(old), show(t.get(r, f))))
+
+
+def fix_string_table(t, follow=None):
+    """For the string table: hashids from stringids and records in hashid order (see
+    Table.fix_strings), saying what changed. Returns record `follow`'s new number."""
+    if not t.is_strings:
+        return follow
+    rec = None
+    if follow is not None:
+        t.records[follow] = rec = bytearray(t.records[follow])   # a new object to find it by
+    fixed, moved = t.fix_strings()
+    if fixed:
+        print("%s: %d hashid%s set from %s stringid" % (t.label, fixed, "s" if fixed > 1 else "",
+                                                       "their" if fixed > 1 else "its"))
+    if moved:
+        print("%s: %d record%s moved into hashid order" % (t.label, moved, "s" if moved > 1 else ""))
+    if follow is not None:
+        follow = next(r for r, x in enumerate(t.records) if x is rec)
+    return follow
 
 
 def save(db, t, args):
@@ -781,13 +910,33 @@ def save(db, t, args):
     print("wrote %s" % out)
 
 
+def cmd_set(args):
+    db = Database.load(args.file, args.meta)
+    t = db.table(args.table)
+    r = t.find_row(args.row)
+    set_fields(t, r, args.values, args.ignore_range)
+    r2 = fix_string_table(t, r)
+    if r2 != r:
+        print("%s: record %d is now record %d" % (t.label, r, r2))
+    save(db, t, args)
+    return 0
+
+
 def cmd_add(args):
     db = Database.load(args.file, args.meta)
     t = db.table(args.table)
+    if t.is_strings and args.at is not None:
+        raise ValueError("%s: a new string goes where its hashid puts it; leave out --at" % t.label)
     copy = t.find_row(args.copy) if args.copy else None
     r = t.insert(args.at, copy)
     print("%s: record %d added%s" % (t.label, r, " (a copy of record %d)" % copy if copy is not None else ""))
     set_fields(t, r, args.values, args.ignore_range)
+    if t.is_strings:
+        sid = t.get(r, t.field(F_STRINGID))
+        if not sid:
+            raise ValueError("%s: give the new string a stringid=" % t.label)
+        r = fix_string_table(t, r)
+        print("%s: %s is record %d, hashid %s" % (t.label, sid, r, show(t.get(r, t.field(F_HASHID)))))
     save(db, t, args)
     return 0
 
@@ -812,25 +961,59 @@ def cmd_import(args):
     db = Database.load(args.file, args.meta)
     t = db.table(args.table)
     t.ignore_range = args.ignore_range
-    changed = 0
+    changed = added = 0
     with open(args.csv, encoding="utf-8-sig", newline="") as f:
         rows = csv.reader(f)
         head = next(rows)
         if not head or head[0] != "record":
             raise SystemExit("%s: the first column must be `record`, as `export` writes it" % args.csv)
         fields = [t.field(k) for k in head[1:]]
+        # The string table: rows are matched by stringid (the record column is ignored), a row
+        # with a new stringid adds a string, and hashids follow from the stringids.
+        by_hash = sid_col = None
+        if t.is_strings:
+            fid = t.field(F_STRINGID)
+            if fid not in fields:
+                raise SystemExit("%s: the string table's CSV needs its stringid column" % args.csv)
+            sid_col = 1 + fields.index(fid)
+            # New strings go at the end until the table is sorted, so numbers stay put.
+            by_hash = {string_hash(t.get(r, fid)): r for r in range(t.nrecords)}
         for line in rows:
             if not line:
                 continue
-            r = int(line[0])
-            if not 0 <= r < t.nrecords:
-                raise SystemExit("record %d: table %s has records 0 to %d (adding records isn't supported)"
-                                 % (r, t.label, t.nrecords - 1))
+            if by_hash is not None:
+                h = string_hash(line[sid_col])
+                r = by_hash.get(h)
+                if r is None:
+                    r = by_hash[h] = t.insert()
+                    added += 1
+            else:
+                r = int(line[0])
+                if not 0 <= r < t.nrecords:
+                    raise SystemExit("record %d: table %s has records 0 to %d (adding records isn't "
+                                     "supported, except strings in the string table)"
+                                     % (r, t.label, t.nrecords - 1))
             for f, v in zip(fields, line[1:]):
+                if by_hash is not None and f.name == F_HASHID:
+                    continue
                 if show(t.get(r, f)) != v:
                     t.set(r, f, v)
                     changed += 1
-    print("%d fields changed" % changed)
+    print("%d fields changed%s" % (changed, ", %d strings added" % added if added else ""))
+    fix_string_table(t)
+    save(db, t, args)
+    return 0
+
+
+def cmd_sort(args):
+    db = Database.load(args.file, args.meta)
+    t = db.table(STRINGS_TABLE)
+    fixed, moved = t.fix_strings()
+    if not fixed and not moved:
+        print("%s: every hashid is its stringid's hash, records in hashid order; nothing to do" % t.label)
+        return 0
+    print("%s: %d hashids set from their stringid, %d records moved into hashid order" % (
+        t.label, fixed, moved))
     save(db, t, args)
     return 0
 
@@ -894,10 +1077,15 @@ def main(argv=None):
     p.add_argument("--ignore-range", action="store_true",
                    help="allow integers outside the meta XML's range (still within the field's bits)")
     p.set_defaults(func=cmd_import)
+    p = sub.add_parser("sort", help="the string table: hashids from stringids, records in hashid order")
+    p.add_argument("file")
+    p.add_argument("-o", "--output", help="write here (default: FILE itself)")
+    p.set_defaults(func=cmd_sort, new_tree=False)
     args = ap.parse_args(argv)
     try:
         return args.func(args)
     except (KeyError, ValueError) as ex:
+        sys.stdout.flush()
         msg = ex.args[0] if isinstance(ex, KeyError) and ex.args else ex
         print("error: %s" % msg, file=sys.stderr)
         return 2

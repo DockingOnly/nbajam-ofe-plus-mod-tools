@@ -138,10 +138,21 @@ python tools/tdb.py find mods/my-mod/data/xenon/loc/eng_us.db "ONLINE ARENA"
 python tools/tdb.py set mods/my-mod/data/xenon/loc/eng_us.db LanguageStrings stringid=TXT_ONLINE_ARENA "sourcetext=ONLINE ARENA"
 ```
 
-Change the text of strings the game has rather than adding new ones: the game finds a string by
-a hash of its `stringid` that this version of the tool doesn't work out yet. A character the
-database's compression table lacks (an accented letter, say) gets a new table built for all the
-strings.
+New strings can be added too, for your own screens to use:
+
+```
+python tools/tdb.py add mods/my-mod/data/xenon/loc/eng_us.db LanguageStrings stringid=TXT_MY_MOD_TITLE "sourcetext=My Mod"
+```
+
+The game finds a string by `hashid`, a hash of its `stringid` that `tdb.py` works out for you,
+so `hashid` is never set by hand, and the records are kept in `hashid` order as the game's own
+file is (so record numbers can change when you add or rename a string). Ids are matched without
+case: `TXT_My_Line` and `TXT_MY_LINE` are the same string to the game, and `tdb.py` refuses a
+second one. The strings' CSV `import` matches rows by `stringid`, so a row with a new id adds a
+string. A character the database's compression table lacks (an accented letter, say) gets a new
+table built for all the strings. `python tools/tdb.py check FILE` notes a `hashid` that isn't
+its `stringid`'s hash (the game wouldn't find that string); `python tools/tdb.py sort FILE` puts
+it right.
 
 ### How players look
 

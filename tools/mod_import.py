@@ -25,7 +25,8 @@ What happens to each file of the mod's data/ (PS3 data/ps3/... maps to data/xeno
   LEADERBOARDS, which the PS3 mods blank to " ----- "; the strings only the 360 game has (Xbox
   LIVE, storage devices, achievements), which the mods' PS3 database lacks; and the 360's text
   where the mod's has the PS3's words for its own system (PlayStation®Network, Online ID, the L2
-  button). Every other string stays the mod's;
+  button). Every other string stays the mod's; the records are put in hashid order as the 360
+  game's are (the PS3 one has a few out, which the game finds all the same);
 - audio, options.viv, PS3 boot and save icons, EBOOT.BIN: the 360 game's own, left out;
 - the roster-update archives at the root of USRDIR (rend_roster_update_big.ast and friends),
   which the game looks for on its update drive, are converted whole.
@@ -124,9 +125,6 @@ def index_files(root):
 
 # ---------------------------------------------------------------- strings
 
-# The string database's table and fields (eng_us-meta.xml: LanguageStrings, stringid,
-# sourcetext, hashid). The game finds a string by hashid, a hash of stringid.
-STRINGS_TABLE, F_ID, F_TEXT, F_HASH = "GJCv", "VhAs", "bYbZ", "jKhj"
 # Strings the PS3 mods blank out that this port needs back: the main menu's ONLINE ARENA and
 # LEADERBOARDS (PS3 online play is gone; this port has its own).
 RESTORE_STRINGS = ("TXT_ONLINE_ARENA", "TXT_LEADERBOARDS")
@@ -169,14 +167,19 @@ def why_360_text(sid, mine, base):
 def fix_strings(data, base_data, rel, report):
     """The mod's string database with the 360 game's ONLINE ARENA and LEADERBOARDS
     (RESTORE_STRINGS, when the mod blanked them), its 360-only strings and its text for the
-    mod's strings in PS3 wording (why_360_text) put back. Other strings stay as the mod has
-    them."""
+    mod's strings in PS3 wording (why_360_text) put back, and its records in hashid order.
+    Other strings stay as the mod has them."""
     db = tdb.Database.parse(data)
     base = tdb.Database.parse(base_data)
-    t, bt = db.table(STRINGS_TABLE), base.table(STRINGS_TABLE)
-    fid, ftext, fhash = t.field(F_ID), t.field(F_TEXT), t.field(F_HASH)
-    bid, btext, bhash = bt.field(F_ID), bt.field(F_TEXT), bt.field(F_HASH)
+    t, bt = db.table(tdb.STRINGS_TABLE), base.table(tdb.STRINGS_TABLE)
+    fid, ftext, fhash = t.field(tdb.F_STRINGID), t.field(tdb.F_SOURCETEXT), t.field(tdb.F_HASHID)
+    bid, btext = bt.field(tdb.F_STRINGID), bt.field(tdb.F_SOURCETEXT)
     mine = {t.get(r, fid): r for r in range(t.nrecords)}
+    # The game looks a string up by hashid, the hash of its stringid. The 360 game's file is in
+    # hashid order; the PS3 database has a few records out of it (the same ones in each mod).
+    # The game finds those anyway (it doesn't binary-search the file), but the import keeps the
+    # 360 file's order.
+    wrong, out_of_order, _ = t.string_problems()
     changed = 0
     for sid in RESTORE_STRINGS:
         r = mine.get(sid)
@@ -202,24 +205,26 @@ def fix_strings(data, base_data, rel, report):
             report.add("string", "%s %s: %r -> %r (the 360 game's: %s)" % (
                 rel, sid, old[:60], new[:60], why))
             changed += 1
-    hashes = [t.raw(r, fhash) for r in range(t.nrecords)]
     for br in range(bt.nrecords):
         sid = bt.get(br, bid)
         if sid in mine:
             continue
-        h = bt.raw(br, bhash)
-        # Keep the records in hashid order, as the game's own database has them.
-        at = next((r for r, x in enumerate(hashes) if x > h), len(hashes))
-        hashes.insert(at, h)
-        t.insert(at)
-        t.set(at, fid, bt.strings[(br, bid.index)])
+        r = t.insert()                   # fix_strings below puts it in its place
+        t.set(r, fid, bt.strings[(br, bid.index)])
+        t.set_raw(r, fhash, tdb.string_hash(bt.strings[(br, bid.index)]))
         if bt.strings[(br, btext.index)] is not None:
-            t.set(at, ftext, bt.strings[(br, btext.index)])
-        t.set_raw(at, fhash, h)
+            t.set(r, ftext, bt.strings[(br, btext.index)])
         report.add("string", "%s %s: added, a 360 string the mod's database lacks (%r)" % (
             rel, sid, bt.get(br, btext)[:60]))
         changed += 1
-    if not changed:
+    t.fix_strings()
+    if wrong:
+        report.add("string", "%s: %d hashids weren't their stringid's hash, set from it" % (
+            rel, len(wrong)))
+    if out_of_order:
+        report.add("string", "%s: %d records were out of hashid order, put in order as the 360 "
+                   "game's are" % (rel, out_of_order))
+    if not changed and not wrong and not out_of_order:
         return data
     out = db.build()
     tdb.Database.parse(out)              # reads back (CRCs, every string decodes)
