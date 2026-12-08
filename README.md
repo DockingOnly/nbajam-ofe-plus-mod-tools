@@ -254,7 +254,7 @@ mods/my-mod/textures/50b60717.png
 ```
 
 The next time the game starts with the mod, it shows your picture in place of its own. This needs
-NBA Jam OFE+ newer than 1.0.6. In-game textures go by their names
+NBA Jam OFE+ 1.1.0 or later. In-game textures go by their names
 (`game/data/xenon/bigs/ge_player_big.ast` holds the players' heads and uniforms:
 `kobe_bryant_home_head_dif`, `dal_current_home_cm`); front-end ones (`game/data/xenon/fe/...`)
 have none, so they go by eight hex digits that `export` works out. `python tools/xenos_tex.py
