@@ -34,6 +34,11 @@ What happens to each file of the mod's data/ (PS3 data/ps3/... maps to data/xeno
 - the roster-update archives at the root of USRDIR (rend_roster_update_big.ast and friends),
   which the game looks for on its update drive, are converted whole.
 
+Then tools/mod_commentary.py gives the commentary the roster's names where the game's clips can
+say them: a namesake gets only the takes that say his last name (Anthony Davis, on Baron Davis's
+clips, is "Davis" and never "Baron Davis with"), and a renamed team the city and nickname lines
+that fit (the Charlotte Hornets: the Bobcats' "Charlotte", New Orleans' "Hornets").
+
 Everything left out or kept is listed in mods/<id>/import_report.txt. mod.toml gets a saves folder
 per version of the mod (`saves`), since a PS3 mod's saves don't carry over to its next version.
 
@@ -53,6 +58,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bgfa  # noqa: E402
+import mod_commentary  # noqa: E402
 import mod_pack  # noqa: E402
 import ps3_pkg  # noqa: E402
 import tdb  # noqa: E402
@@ -627,6 +633,22 @@ def main():
             shutil.rmtree(work, ignore_errors=True)
 
 
+def name_commentary(mod_dir, base_root, report):
+    """New take tables for the roster's namesakes and renamed teams (tools/mod_commentary.py)."""
+    try:
+        plan = mod_commentary.make_plan(mod_dir, base_root)
+        mod_commentary.write(plan)
+    except (OSError, ValueError, KeyError) as ex:
+        report.add("kept mod", "commentary names left as the mod has them: %s" % ex)
+        return
+    lines = []
+    mod_commentary.report(plan, out=lines.append)
+    for ln in lines:
+        if ln.startswith("  "):
+            report.add("commentary", ln.strip())
+    print("  commentary: %s" % lines[-1])
+
+
 def finish_import(args, game, progress):
     sfo = read_sfo(os.path.join(game, "PARAM.SFO"))
     # C00 is the unlocked game: its title is the mod's own ("NBA JAM: Legends On Fire Edition")
@@ -650,6 +672,7 @@ def finish_import(args, game, progress):
     report = Report()
     print("importing %s -> %s" % (", ".join(args.source), out_dir))
     written, secs = import_mod(game, args.base, tmp, report, args.verbose, progress)
+    name_commentary(tmp, args.base, report)
 
     def q(s):
         return '"%s"' % s.replace("\\", "\\\\").replace('"', '\\"')

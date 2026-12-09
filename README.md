@@ -29,6 +29,7 @@
 | 🔎 **`mod_find.py`** | Finds a word anywhere: textures, players and teams, the game's text, how players look, file names |
 | 🧍‍♂️ **`mod_player.py`** | One player in one place: his record, his looks and the textures he wears, and who else wears them; exports his textures to edit |
 | ✅ **`mod_check.py`** | Checks a mod before you play it (files the game can't read, textures named after no texture, a `base` that isn't there) and sums up what it changes |
+| 🎙️ **`mod_commentary.py`** | Makes the commentary say your roster's names where the game's clips can: a player who shares a last name with one the game has, and a team renamed or moved to a new city |
 | 🎁 **`mod_pack.py`** | Packs your mod into one zip to share: players add it with the launcher's Add a mod |
 | 🧩 **`mod_import.py`** | Turns a PS3 mod (johnz1's 1990s, 2020s and Legends editions) into an OFE+ mod; the launcher's Add a mod runs it, and `ps3_pkg.py` reads the PS3 packages for it |
 
@@ -204,6 +205,37 @@ python tools/tdb.py diff game/data/xenon/database/bounce.db mods/my-mod/data/xen
 Each number must be within the range `dump` shows (the game's own limits); `--ignore-range` lets
 a value outside it through as long as it fits. Records can be added with `add` (`--copy ROW`
 starts from an existing one), but the game has fixed limits of its own: 67 teams, for one.
+
+### The commentary's names
+
+The commentator names a player or a team by its `SpeechID` in `bounce.db`, and each number has
+the clips recorded for one player or team. A new player on a namesake's number hears that
+player's lines, first name and all: Anthony Davis on Baron Davis's 49 gets "Baron Davis
+with...". A team moved to Charlotte hears "the Bobcats". `mod_commentary.py` fixes what the
+game's clips can, after you've made your roster:
+
+```
+python tools/mod_commentary.py check mods/my-mod --takes
+python tools/mod_commentary.py write mods/my-mod
+```
+
+- **A namesake** (a player whose last name a player the game has also has) gets a new
+  `SpeechID` that holds only the clips saying the last name alone: "Davis!", "Here's Davis!",
+  "to Davis", never "Baron Davis with". A player with no clips (`SpeechID` 511) who shares a
+  last name gets them too.
+- **A player the game has**, put on other clips, goes back to his own.
+- **A team** whose city and nickname the game has, but not together, gets the city lines of one
+  team and the nickname lines of another: the Charlotte Hornets get the Bobcats' "Charlotte
+  wins the tip" and New Orleans' "The Hornets win the tip". Its intros ("This is the Charlotte
+  Bobcats!") are left out, since they name the other team.
+- **Everyone else** is left as they are: no clip says their name. `check --all` lists them.
+
+`write` saves your mod's `graffitiruntime.xml` (the commentary's table of which clips each
+number has: the game's, plus the new ones) and the new numbers in `bounce.db`. Run it again
+after changing the roster: it gives the same result for a roster it already did. If your mod has
+a `graffitiruntime.xml` of its own, the tool leaves it alone. Nothing of the game's audio is
+copied: the tables point at the clips in each player's own game. What every name clip says is
+in `tools/commentary_clips.tsv`. A PS3 mod added with Add a mod gets this already.
 
 ### The game's text
 
@@ -450,7 +482,7 @@ intact.
 
 - [openjam](https://github.com/gtteancum/openjam), whose findings on the PS3 mod formats showed
   the way for the importer
-- johnz1, for the 1990s, 2020s and Legends mods
+- johnz1, for the 1990s, 2020s and Legends mods, and the idea behind `mod_commentary.py`
 - Part of [NBA Jam OFE+](https://github.com/DockingOnly/nbajam-ofe-plus), where the tools are
   developed
 
