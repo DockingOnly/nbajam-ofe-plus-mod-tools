@@ -6,7 +6,7 @@
     python tools/mod_player.py export "Kobe Bryant" [-o DIR]  his textures as PNGs, named for textures/
 
 A player is named as "First Last", part of it ("Bryant"), his looks key (kobe_bryant) or his
-record number (53). --mod MOD reads a mod as the game would: its files over its base's over the
+record number (53); --team DAL picks one of several of that name. --mod MOD reads a mod as the game would: its files over its base's over the
 game's, and its textures/ folder.
 
 Where it all is:
@@ -110,12 +110,25 @@ class Game:
                 return hits
         return []
 
-    def one(self, text):
+    def on_team(self, r, team):
+        """True when player r's team is team: its abbreviation (ATL), name (Hawks), city
+        (Atlanta) or both (Atlanta Hawks)."""
+        tid = self.get(r, "TeamId")
+        names = {self.team_abbr(tid), self.team_name(tid)}
+        t, row = self.teams, self.team(tid)
+        if row is not None:
+            names |= {t.get(row, t.field("City")).strip(), t.get(row, t.field("Name")).strip()}
+        return team.strip().lower() in {n.lower() for n in names}
+
+    def one(self, text, team=None):
         hits = self.find(text)
+        if team:
+            hits = [r for r in hits if self.on_team(r, team)]
         if not hits:
-            raise SystemExit("no player %r (`list` shows them)" % text)
+            raise SystemExit("no player %r%s (`list` shows them)" % (text, " on %s" % team if team else ""))
         if len(hits) > 1:
-            print("%r names %d players; say which (by full name, looks key or number):" % (text, len(hits)))
+            print("%r names %d players; say which (by full name, looks key or number, or with --team):"
+                  % (text, len(hits)))
             for r in hits:
                 print("  %4d  %-26s %-4s %s" % (r, self.name(r), self.team_abbr(self.get(r, "TeamId")),
                                                self.get(r, "AttribKey")))
@@ -226,13 +239,8 @@ def feet(inches):
 
 
 def cmd_list(g, args):
-    rows = []
-    want_team = args.team.lower() if args.team else None
-    for r in (g.find(args.text) if args.text else g.live()):
-        tid = g.get(r, "TeamId")
-        if want_team and want_team not in (g.team_abbr(tid).lower(), g.team_name(tid).lower()):
-            continue
-        rows.append(r)
+    rows = [r for r in (g.find(args.text) if args.text else g.live())
+            if not args.team or g.on_team(r, args.team)]
     for r in rows:
         tid = g.get(r, "TeamId")
         print("%4d  %-26s %-4s #%-3s %s" % (r, g.name(r), g.team_abbr(tid), g.get(r, "JerseyNum"),
@@ -242,7 +250,7 @@ def cmd_list(g, args):
 
 
 def cmd_show(g, args):
-    r = g.one(args.player)
+    r = g.one(args.player, args.team)
     tid = g.get(r, "TeamId")
     key = g.get(r, "AttribKey")
     print("%s, #%s, %s (player %d in %s, from %s)" % (g.name(r), g.get(r, "JerseyNum"), g.team_name(tid), r,
@@ -302,7 +310,7 @@ def cmd_show(g, args):
 
 
 def cmd_export(g, args):
-    r = g.one(args.player)
+    r = g.one(args.player, args.team)
     key = g.get(r, "AttribKey")
     col = g.collection(key)
     if col is None:
@@ -356,9 +364,11 @@ def main(argv=None):
     p.set_defaults(func=cmd_list)
     p = sub.add_parser("show", help="everything about one player")
     p.add_argument("player")
+    p.add_argument("--team", help="the one on this team, when several have that name")
     p.set_defaults(func=cmd_show)
     p = sub.add_parser("export", help="his textures as PNGs, named for a mod's textures/ folder")
     p.add_argument("player")
+    p.add_argument("--team", help="the one on this team, when several have that name")
     p.add_argument("-o", "--out", help="folder for the PNGs (default: his looks key)")
     p.add_argument("--only", nargs="+", metavar="KIND", help="only these: Head, Body, Jersey, Shoes")
     p.set_defaults(func=cmd_export)

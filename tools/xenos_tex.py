@@ -50,7 +50,9 @@ textures are all named "strName", the CRC-32 of the archive entry as eight hex d
 DXT compression here is a plain, quick encoder: fine for art, a little softer than EA's.
 """
 import argparse
+import array
 import math
+import operator
 import os
 import struct
 import sys
@@ -198,37 +200,111 @@ def _swap32(b):
 
 
 # ---------------------------------------------------------------- decoding (for comparisons)
+#
+# Plain Python is slow a texel at a time, so DXT is decoded a block at a time: a block's palette
+# becomes a translate table (entry p's RGBA at bytes 4p to 4p + 3), its 2-bit indices a pattern
+# of those byte positions (looked up two rows at a time), and bytes.translate writes the block's
+# 64 bytes. Comparisons work on whole images at once (_diff_stats).
 
 def _rgb565(c):
     r, g, b = (c >> 11) & 31, (c >> 5) & 63, c & 31
     return ((r << 3) | (r >> 2), (g << 2) | (g >> 4), (b << 3) | (b >> 2))
 
 
-def _color_block(blk, out, stride, ox, oy, dxt1):
-    c0, c1, idx = struct.unpack_from("<HHI", blk, 0)
-    p0, p1 = _rgb565(c0), _rgb565(c1)
+_EXPAND5 = [v << 3 | v >> 2 for v in range(32)]
+_EXPAND6 = [v << 2 | v >> 4 for v in range(64)]
+_PAD240 = bytes(240)
+
+
+def _color_table(ep, dxt1):
+    """The translate table of a colour block whose endpoints are the 4 bytes ep (_rgb565's
+    colours, written out for speed)."""
+    c0, c1 = ep[0] | ep[1] << 8, ep[2] | ep[3] << 8
+    r0, g0, b0 = _EXPAND5[c0 >> 11], _EXPAND6[c0 >> 5 & 63], _EXPAND5[c0 & 31]
+    r1, g1, b1 = _EXPAND5[c1 >> 11], _EXPAND6[c1 >> 5 & 63], _EXPAND5[c1 & 31]
     if c0 > c1 or not dxt1:
-        p2 = tuple((2 * a + b) // 3 for a, b in zip(p0, p1))
-        p3 = tuple((a + 2 * b) // 3 for a, b in zip(p0, p1))
-        pal = (p0 + (255,), p1 + (255,), p2 + (255,), p3 + (255,))
-    else:
-        p2 = tuple((a + b) // 2 for a, b in zip(p0, p1))
-        pal = (p0 + (255,), p1 + (255,), p2 + (255,), (0, 0, 0, 0))
-    for i in range(16):
-        px = pal[(idx >> (2 * i)) & 3]
-        o = ((oy + i // 4) * stride + ox + i % 4) * 4
-        out[o:o + 4] = bytes(px)
+        return bytes((r0, g0, b0, 255, r1, g1, b1, 255,
+                      (2 * r0 + r1) // 3, (2 * g0 + g1) // 3, (2 * b0 + b1) // 3, 255,
+                      (r0 + 2 * r1) // 3, (g0 + 2 * g1) // 3, (b0 + 2 * b1) // 3, 255)) + _PAD240
+    return bytes((r0, g0, b0, 255, r1, g1, b1, 255,
+                  (r0 + r1) // 2, (g0 + g1) // 2, (b0 + b1) // 2, 255, 0, 0, 0, 0)) + _PAD240
 
 
-def _alpha5(blk, out, stride, ox, oy):
-    a0, a1 = blk[0], blk[1]
-    bits = int.from_bytes(blk[2:8], "little")
-    if a0 > a1:
-        pal = [a0, a1] + [((6 - i) * a0 + (1 + i) * a1) // 7 for i in range(6)]
+_alpha_tables = {}
+
+
+def _alpha_table(ends):
+    """The translate table of a DXT5 alpha block whose first two bytes are ends: its eight
+    alpha values."""
+    t = _alpha_tables.get(ends)
+    if t is None:
+        a0, a1 = ends[0], ends[1]
+        if a0 > a1:
+            pal = [a0, a1] + [((6 - i) * a0 + (1 + i) * a1) // 7 for i in range(6)]
+        else:
+            pal = [a0, a1] + [((4 - i) * a0 + (1 + i) * a1) // 5 for i in range(4)] + [0, 255]
+        t = _alpha_tables[ends] = bytes(pal) + bytes(248)
+    return t
+
+
+_patterns = None
+
+
+def _index_patterns():
+    """(colour, alpha): for 16 bits of colour indices (two rows of a block), the 32 bytes that
+    pick each texel's RGBA from a colour table; for 12 bits of DXT5 alpha indices (one row),
+    the 4 bytes that pick each texel's alpha."""
+    global _patterns
+    if _patterns is None:
+        row = [bytes(4 * ((v >> 2 * j) & 3) + c for j in range(4) for c in range(4))
+               for v in range(256)]
+        color = [row[v & 255] + row[v >> 8] for v in range(65536)]
+        alpha = [bytes((v >> 3 * j) & 7 for j in range(4)) for v in range(4096)]
+        _patterns = color, alpha
+    return _patterns
+
+
+_NIBBLE_LO = bytes((v & 15) * 17 for v in range(256))
+_NIBBLE_HI = bytes((v >> 4) * 17 for v in range(256))
+
+
+def _decode_blocks(tex, level=0):
+    """RGBA8 texels of one level of a DXT texture, a block after another (64 bytes each: its
+    four rows of four)."""
+    color_pat, alpha_pat = _index_patterns()
+    data = tex.levels[level]
+    dxt1 = tex.fmt == "dxt1"
+    tables = {}
+    out = []
+    for ep, lo, hi in struct.iter_unpack("<4sHH" if dxt1 else "<8x4sHH", data):
+        t = tables.get(ep)
+        if t is None:
+            t = tables[ep] = _color_table(ep, dxt1)
+        out.append((color_pat[lo] + color_pat[hi]).translate(t))
+    rgba = bytearray().join(out)
+    if dxt1:
+        return bytes(rgba)
+    alpha = bytearray(len(rgba) // 4)
+    if tex.fmt == "dxt3":
+        # 4 bits a texel, low nibble first.
+        for k in range(8):
+            col = data[k::16]
+            alpha[2 * k::16] = col.translate(_NIBBLE_LO)
+            alpha[2 * k + 1::16] = col.translate(_NIBBLE_HI)
     else:
-        pal = [a0, a1] + [((4 - i) * a0 + (1 + i) * a1) // 5 for i in range(4)] + [0, 255]
-    for i in range(16):
-        out[((oy + i // 4) * stride + ox + i % 4) * 4 + 3] = pal[(bits >> (3 * i)) & 7]
+        blocks = {}
+        parts = []
+        for (blk,) in struct.iter_unpack("<8s8x", data):
+            a = blocks.get(blk)
+            if a is None:
+                bits = int.from_bytes(blk[2:], "little")
+                a = blocks[blk] = (alpha_pat[bits & 0xFFF] + alpha_pat[bits >> 12 & 0xFFF]
+                                   + alpha_pat[bits >> 24 & 0xFFF] + alpha_pat[bits >> 36]
+                                   ).translate(_alpha_table(blk[:2]))
+            parts.append(a)
+        alpha = b"".join(parts)
+    rgba[3::4] = alpha
+    return bytes(rgba)
 
 
 def decode_rgba(tex, level=0):
@@ -241,22 +317,27 @@ def decode_rgba(tex, level=0):
         out[0::4], out[1::4], out[2::4], out[3::4] = data[2::4], data[1::4], data[0::4], data[3::4]
         return bytes(out), w, h
     w, h = wb * 4, hb * 4
-    out = bytearray(w * h * 4)
-    bpb = tex.bpb
+    blocks = _decode_blocks(tex, level)
+    out = bytearray(len(blocks))
+    row = w * 4
     for by in range(hb):
-        for bx in range(wb):
-            blk = data[(by * wb + bx) * bpb:(by * wb + bx + 1) * bpb]
-            if tex.fmt == "dxt1":
-                _color_block(blk, out, w, bx * 4, by * 4, True)
-            else:
-                _color_block(blk[8:], out, w, bx * 4, by * 4, False)
-                if tex.fmt == "dxt5":
-                    _alpha5(blk[:8], out, w, bx * 4, by * 4)
-                else:
-                    a = int.from_bytes(blk[:8], "little")
-                    for i in range(16):
-                        out[((by * 4 + i // 4) * w + bx * 4 + i % 4) * 4 + 3] = ((a >> (4 * i)) & 15) * 17
+        src = blocks[by * wb * 64:(by + 1) * wb * 64]
+        top = by * 4 * row
+        # Byte k of every block in this row of blocks goes to texel row k // 16 of the image,
+        # 16 bytes apart.
+        for k in range(64):
+            r, j = divmod(k, 16)
+            out[top + r * row + j:top + (r + 1) * row:16] = src[k::64]
     return bytes(out), w, h
+
+
+def pixels(tex, level=0):
+    """RGBA8 pixels of one level at its real size: (bytes, width, height)."""
+    data, pw, ph = decode_rgba(tex, level)
+    w, h = max(1, tex.width >> level), max(1, tex.height >> level)
+    if (w, h) != (pw, ph):
+        data = b"".join(data[y * pw * 4:y * pw * 4 + w * 4] for y in range(h))
+    return data, w, h
 
 
 def crop(tex, width, height):
@@ -271,21 +352,48 @@ def crop(tex, width, height):
     return Texture(tex.fmt, width, height, [lvl])
 
 
+_NEGATE = bytes((256 - v) & 255 for v in range(256))
+_ONE_TO_FF = bytes(255 if v == 1 else 0 for v in range(256))
+_OVER_48 = bytes(1 if v > 48 else 0 for v in range(256))
+
+
+def _diff_stats(pa, pb):
+    """(pixels with a channel off by more than 48, the largest channel difference) between two
+    RGBA8 images of the same length and layout. A whole image at a time: as big integers with
+    a 16-bit lane per channel, a + 256 - b is one subtraction that never borrows across lanes."""
+    n = len(pa)
+    if n != len(pb):
+        raise ValueError("images of different sizes")
+    if not n:
+        return 0, 0
+    wa = bytearray(2 * n)
+    wa[0::2] = pa
+    wa[1::2] = b"\x01" * n
+    wb = bytearray(2 * n)
+    wb[0::2] = pb
+    v = (int.from_bytes(wa, "little") - int.from_bytes(wb, "little")).to_bytes(2 * n, "little")
+    low, high = v[0::2], v[1::2]        # a - b + 256 = high * 256 + low, high 0 or 1
+    ahead = int.from_bytes(high.translate(_ONE_TO_FF), "little")      # where a >= b
+    d = ((ahead & int.from_bytes(low, "little"))
+         | (~ahead & int.from_bytes(low.translate(_NEGATE), "little"))).to_bytes(n, "little")
+    f = d.translate(_OVER_48)
+    over = (int.from_bytes(f[0::4], "little") | int.from_bytes(f[1::4], "little")
+            | int.from_bytes(f[2::4], "little") | int.from_bytes(f[3::4], "little"))
+    return over.bit_count(), max(d)
+
+
 def compare(a, b):
     """How different two textures' base levels look: (share of pixels off by more than 48 in
     some channel, largest difference), or None when their sizes differ."""
     if (a.width, a.height) != (b.width, b.height) or a.fmt is None or b.fmt is None:
         return None
-    pa, _w, _h = decode_rgba(a)
-    pb, _w, _h = decode_rgba(b)
-    big = worst = 0
-    for i in range(0, len(pa), 4):
-        d = max(abs(pa[i] - pb[i]), abs(pa[i + 1] - pb[i + 1]), abs(pa[i + 2] - pb[i + 2]),
-                abs(pa[i + 3] - pb[i + 3]))
-        if d > 48:
-            big += 1
-        if d > worst:
-            worst = d
+    if a.block == b.block == 4:
+        pa, pb = _decode_blocks(a), _decode_blocks(b)     # the same block order in both
+    elif a.block == b.block:
+        pa, pb = decode_rgba(a)[0], decode_rgba(b)[0]
+    else:
+        pa, pb = pixels(a)[0], pixels(b)[0]
+    big, worst = _diff_stats(pa, pb)
     return big / max(1, len(pa) // 4), worst
 
 
@@ -395,13 +503,78 @@ def layout(tex, packed=True):
     return base_size, mips_size, places
 
 
+# Moving blocks one at a time is most of the work in plain Python, so tile and read_xpr2 view
+# the data as 8-byte items (4-byte for argb8; a 16-byte block is two) and move them all with
+# one operator.itemgetter, whose index list is worked out once per layout and kept.
+
+def _items(bpb):
+    """(array typecode, item size, items per block) for blocks of bpb bytes."""
+    return ("I", 4, 1) if bpb == 4 else ("Q", 8, bpb // 8)
+
+
+def _getter(idx):
+    """An itemgetter for the indices idx that returns a tuple even for one index."""
+    if len(idx) == 1:
+        i = idx[0]
+        return lambda v: (v[i],)
+    return operator.itemgetter(*idx)
+
+
+_gather_cache = {}
+
+
+def _gather(buf, start, wb, hb, x0, y0, pitch, log2_bpb):
+    """A level's blocks in row order, taken from the tiled surface at buf[start:], or None when
+    the surface isn't whole (then the caller copies them a block at a time)."""
+    code, size, per = _items(1 << log2_bpb)
+    key = (wb, hb, x0, y0, pitch, log2_bpb)
+    got = _gather_cache.get(key)
+    if got is None:
+        offs = _offsets(*key)
+        idx = [o // size + k for o in offs for k in range(per)]
+        if len(_gather_cache) > 256:
+            _gather_cache.clear()
+        got = _gather_cache[key] = _getter(idx), max(idx) + 1
+    get, n = got
+    if start % size or start + n * size > len(buf):
+        return None
+    return array.array(code, get(memoryview(buf)[start:start + n * size].cast(code))).tobytes()
+
+
+_scatter_cache = {}
+
+
 def tile(tex, packed=True):
     """Lay the texture out as the 360 stores it: returns (data, base_size, mips_size)."""
     base_size, mips_size, places = layout(tex, packed)
-    out = bytearray(base_size + mips_size)
     bpb = tex.bpb
     log2_bpb = bpb.bit_length() - 1
     endian = XENOS[tex.fmt][3]
+    code, size, per = _items(bpb)
+    sizes = [tex.level_size(level) for level in range(len(places))]
+    if all(len(lvl) == n for lvl, n in zip(tex.levels, sizes)):
+        # Every item of the output says which item of the levels (one after another, then a
+        # zero item for the padding) it is.
+        key = (tex.fmt, tex.width, tex.height, len(places), packed)
+        get = _scatter_cache.get(key)
+        if get is None:
+            zero = sum(sizes) // size
+            idx = [zero] * ((base_size + mips_size) // size)
+            src = 0
+            for level, (region, off, pitch, x0, y0) in enumerate(places):
+                wb, hb = tex.level_blocks(level)
+                start = ((0 if region == 0 else base_size) + off) // size
+                for o in _offsets(wb, hb, x0, y0, pitch, log2_bpb):
+                    for k in range(per):
+                        idx[start + o // size + k] = src
+                        src += 1
+            if len(_scatter_cache) > 64:
+                _scatter_cache.clear()
+            get = _scatter_cache[key] = _getter(idx)
+        src = b"".join(_swap16(lvl) if endian == 1 else _swap32(lvl) if endian == 2 else lvl
+                       for lvl in tex.levels) + bytes(size)
+        return array.array(code, get(memoryview(src).cast(code))).tobytes(), base_size, mips_size
+    out = bytearray(base_size + mips_size)
     for level, (region, off, pitch, x0, y0) in enumerate(places):
         wb, hb = tex.level_blocks(level)
         src = tex.levels[level]
@@ -433,10 +606,11 @@ def read_xpr2(data):
             pitch = align(x.pitch // tex.block, TILE)
         wb, hb = tex.level_blocks(level)
         start = (0 if region == 0 else mip_base) + off
-        offs = _offsets(wb, hb, x0, y0, pitch, log2_bpb)
-        out = bytearray(wb * hb * bpb)
-        for i, o in enumerate(offs):
-            out[i * bpb:(i + 1) * bpb] = body[start + o:start + o + bpb]
+        out = _gather(body, start, wb, hb, x0, y0, pitch, log2_bpb)
+        if out is None:
+            out = bytearray(wb * hb * bpb)
+            for i, o in enumerate(_offsets(wb, hb, x0, y0, pitch, log2_bpb)):
+                out[i * bpb:(i + 1) * bpb] = body[start + o:start + o + bpb]
         levels[level] = bytes(_swap16(out) if endian == 1 else _swap32(out) if endian == 2 else out)
     return tex
 
@@ -812,12 +986,9 @@ def cmd_info(args):
 
 
 def write_texture_png(tex, out):
-    rgba, pw, _ph = decode_rgba(tex)
-    w, h = tex.width, tex.height
-    if (w, h) != (pw, _ph):
-        rgba = b"".join(rgba[y * pw * 4:y * pw * 4 + w * 4] for y in range(h))
+    data, w, h = pixels(tex)
     os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
-    write_png(out, rgba, w, h)
+    write_png(out, data, w, h)
 
 
 def cmd_export(args):

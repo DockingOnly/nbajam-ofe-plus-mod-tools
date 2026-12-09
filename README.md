@@ -145,10 +145,12 @@ python tools/mod_player.py list --team LAL
 ```
 
 A player is named as "First Last", part of it, his looks key (`kobe_bryant`) or his record
-number. A face texture is a sheet of photos of the face (expressions and angles) that the game
+number; when several players have that name, `--team` picks one (`DAL`, `Mavericks` or
+`Dallas`). A face texture is a sheet of photos of the face (expressions and angles) that the game
 switches between: edit every one. With `--mod` all three tools read a mod as the game does (its
 files over its base's over the game's, and its `textures/`): `mod_player.py show "Luka Doncic"
---mod 2020s` shows the 2020s mod's Luka wearing Chris Kaman's looks, with the mod's face in them.
+--team DAL --mod 2020s` shows the 2020s mod's Luka wearing Chris Kaman's looks, with the mod's
+face in them.
 
 ### Rosters, ratings, the Jam Store and Road Trip
 

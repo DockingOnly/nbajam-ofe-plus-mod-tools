@@ -36,6 +36,7 @@ archive hash differs between platforms.
 For a mod, put OUT at the archive's own path inside the mod folder (mods/README.md).
 """
 import argparse
+import concurrent.futures
 import os
 import struct
 import sys
@@ -69,18 +70,31 @@ def type_label(tag):
 
 
 class Entry:
-    __slots__ = ("flags", "type", "id", "name", "stored", "usize_field", "_data", "order", "gap")
+    __slots__ = ("flags", "type", "id", "name", "_stored", "_level", "usize_field", "_data", "order",
+                 "gap")
 
     def __init__(self, flags, type_index, ident, name, stored, usize_field=None, order=0):
         self.flags = flags
         self.type = type_index
         self.id = ident
         self.name = name
-        self.stored = stored            # bytes exactly as in the archive (compressed or raw)
+        self._stored = stored           # bytes exactly as in the archive (compressed or raw)
+        self._level = 9                 # zlib level for set_data's pending compression
         self.usize_field = usize_field  # the archive's (uncompressed - compressed) field
         self._data = None
         self.order = order              # position of the blob in the data area
         self.gap = b""                  # bytes after the blob up to the next one, as found
+
+    @property
+    def stored(self):
+        """The bytes exactly as in the archive (compressed or raw)."""
+        if self._stored is None:
+            self._stored = zlib.compress(self._data, self._level)
+        return self._stored
+
+    @stored.setter
+    def stored(self, value):
+        self._stored = value
 
     @property
     def compressed(self):
@@ -105,7 +119,10 @@ class Entry:
         """Replace the contents, compressing as the original entry was."""
         self._data = data
         if self.compressed:
-            self.stored = zlib.compress(data, level)
+            # Compressed when first needed; Archive.build compresses all the pending ones at
+            # once, on every core (zlib lets go of Python's lock while it works).
+            self._stored = None
+            self._level = level
         elif self.refpacked:
             self.stored = refpack.compress(data)
         else:
@@ -185,7 +202,17 @@ class Archive:
             self.types.append(tag)
         return self.types.index(tag)
 
+    def compress_pending(self):
+        """Compress every entry set_data left pending, on as many threads as there are cores."""
+        pending = [e for e in self.entries if e._stored is None]
+        if len(pending) > 1:
+            with concurrent.futures.ThreadPoolExecutor() as pool:
+                done = pool.map(lambda e: zlib.compress(e._data, e._level), pending)
+                for e, stored in zip(pending, done):
+                    e._stored = stored
+
     def build(self):
+        self.compress_pending()
         w = self.widths
         count = len(self.entries)
         # Widths must hold the values; grow them if a rebuilt archive needs more room.
