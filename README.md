@@ -23,7 +23,7 @@
 | Tool | What it's for |
 |---|---|
 | 🏀 **`tdb.py`** | Teams, players, ratings, the Jam Store, Road Trip and Remix (`bounce.db`), and the game's text (`eng_us.db`): EA's TDB databases, read and written |
-| 🧍 **`attribdb.py`** | How each player looks: body, head size, jersey cut, shoes and uniforms (`attribdb_big.ast`, EA's attribute database) |
+| 🧍 **`attribdb.py`** | How each player looks: body, head size, jersey cut, shoes and uniforms, plus each team's accessory colours and jersey lettering (`attribdb_big.ast`, EA's attribute database) |
 | 🎨 **`xenos_tex.py`** | Textures: export to PNG under the names the game replaces them by, turn a PNG into a DDS, or import one back into an archive in the Xbox 360's own formats |
 | 📦 **`bgfa.py`** | The game's `.ast` archives: list, extract and rebuild them (`refpack.py` does EA's RefPack compression for it) |
 | 🔎 **`mod_find.py`** | Finds a word anywhere: textures, players and teams, the game's text, how players look, file names |
@@ -285,6 +285,56 @@ Names the tool doesn't know show as hex (`0x225fe9ba`) and are given that way.
 lists every value your mod changed (add class names, like `ge_gen3player`, to see only those).
 The textures themselves (`kobe_bryant_home_head_dif`, `dal_current_home_cm`) are changed as
 below.
+
+### Accessory colours and jersey lettering
+
+Two more parts of `attribdb_big.ast` finish a team's uniforms. Both are named by the team's
+number, its `TeamId` in `bounce.db` (Dallas is 5, Memphis 13, Miami 14).
+
+**Accessory colours** (`render_recolouring`). Arm sleeves, knee bands and socks take their colours
+from `team_remap_<team>_<kit>`, kit 0 for the away uniform and 1 for home:
+
+- **`Colour_Remap_Red`**: arm sleeves
+- **`Colour_Remap_Green`**: knee bands
+- **`Colour_Remap_Blue`**: socks
+
+Each is red, green, blue and alpha, from 0 to 1. Most teams' are 0.1 grey away and white at home;
+Memphis has navy knee bands with both. Light blue knee bands for Memphis's away uniform:
+
+```
+python tools/attribdb.py set mods/my-mod/data/xenon/bigs/attribdb_big.ast render_recolouring team_remap_13_0 Colour_Remap_Green=0.36,0.53,0.75,1
+```
+
+The names are the channels of the uniform's colour mask: on the game's uniforms red marks the
+sleeves, green the knee bands and blue the socks. A player whose `AttribKey` also names an entry
+here (`lebron_james`, `larry_bird` and about 50 others, mostly legends) wears that entry's colours
+with every uniform instead, white unless you set them, so a player you give one of those looks
+keeps white accessories on any team. Other entries here colour the fans in the stands.
+
+**Jersey lettering** (`render_font_placement`). Where the name and numbers sit on a team's jerseys
+is in `font_<team>_<n>`: most teams have `n` 0 to 3, seven have up to 9, and the team's own entry
+(`dallas_5`) holds the defaults. Change all of a team's entries to be sure of the one a player
+wears. Positions are across and down the jersey's texture, from 0 to 1:
+
+- **`0xd9aec148`**, the front number: across, down (bigger is lower), then the digits' width and
+  height, where bigger makes them narrower and shorter. Golden State's across is 5, past the
+  texture's edge.
+- **`0xd6ed1d9a`**, the back number: across, up (bigger is higher), then width and height as
+  negative numbers, because the back is drawn mirrored.
+- **`0xa2ce67e0`**, the name: across, up (bigger is higher), then how far apart the letters are
+  (spread out, they run further round the arch) and the arch's radius (too big and the name
+  flips upside down).
+- **`Is_Name_Curved`**: 1 arches the name, 0 keeps it straight.
+- **`Name_Arc_Center`**: the centre of the arch; a bigger second value makes the arch tighter.
+
+Small steps work best: 0.1 moves a number about a quarter of the way down a chest. Dallas's front
+number a little lower (export the class to a CSV file to change all four of its entries at once):
+
+```
+python tools/attribdb.py set mods/my-mod/data/xenon/bigs/attribdb_big.ast render_font_placement font_5_0 0xd9aec148=0.17,0.78,3,7.65
+```
+
+The three hex names are the fields whose real names aren't known yet; they're typed as shown.
 
 ### Textures
 

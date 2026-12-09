@@ -140,15 +140,17 @@ T_COLLECTION = vlt_hash("Attrib::CollectionLoadData")
 FIELD_NAMES = """
 ActiveIndex alphaVignetteTo Anklebreaker Array attributekey Away_Team_Score Away_Team_Wins
 BackboardSmash BallScale BallShadowScale BB_Smash_A BB_Smash_H Block blur_overlay_weight Body
-Challenge_Complete classkey ClearOut ColorThree colourlookup_blend Congratulations CourtBase CPU_Wins
+Challenge_Complete classkey ClearOut ColorThree Colour_Remap_Blue Colour_Remap_Green
+Colour_Remap_Red colourlookup_blend Congratulations CourtBase CPU_Wins
 DebugName DecalMap decalTexture DefaultBall diffuseTexture dirLight_Fresnel dirLight_Specular_Power
 dof_far_blur dof_far_mult dof_near_blur dof_near_mult dof_sharp_threshold Dunk_To_Win DunkAttempt
 DunkMade DunkMiss Early_Release Effect Eliminated EnvironmentId EnvironmentName exposure FileRef
 firemapTexture Game_Clock_HC Geometry glow_offset Goaltend_Violation GoaltendViolation Great_Block
 Great_Dunk Great_Shot Great_Shove Great_Steal Half_time Head Head_Rim HeadScale Home_Team_Score
-Home_Team_Wins HUD HUD_Element Interception Intro_Background IsNis Items Jersey key keyattributes
-Labels LabelSet Last_Min_Play Late_Release lightmapTexture Material Materials matSpec NonSkinned
-NonSkinnedUnique Not_Cleared part partclasskey partindex Player1 Player2 Player3 Player4
+Home_Team_Wins HUD HUD_Element Interception Intro_Background Is_Name_Curved IsNis Items Jersey key
+keyattributes Labels LabelSet Last_Min_Play Late_Release lightmapTexture Material Materials matSpec
+Name_Arc_Center NonSkinned NonSkinnedUnique Not_Cleared part partclasskey partindex Player1 Player2
+Player3 Player4
 Player_1_Wins Player_2_Wins Player_3_Wins Player_4_Wins PlayerId PlayerName Ready reflection_weight
 Reflections remapMaskTexture rimBodyLightColour rimJerseyLightColour rimLightDir rimLightFresnel
 rimLightMult rimLightPower Scale Score_Overlay ScoreTicker Screen_Pos Screen_Pos_Secondary
@@ -619,6 +621,11 @@ class Names:
 
         offer(extra)
         offer(COLLECTION_NAMES)
+        # Names the game's code builds from a team number and a kit or font number: a team's
+        # jersey lettering (render_font_placement, sub_82260088) and kit colours
+        # (render_recolouring, sub_82260108).
+        offer("%s_%d_%d" % (p, t, n) for p in ("font", "team_remap")
+              for t in range(101) for n in range(16))
         roots = roots_for(path) if path else []
         for r in roots:
             db = os.path.join(r, "data", "xenon", "database", "bounce.db")
