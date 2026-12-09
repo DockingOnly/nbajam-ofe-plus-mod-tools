@@ -7,7 +7,9 @@
   saves); `base` names a mod that's there.
 - data/: each file replaces the game's file of the same path, or is new (the game only reads a
   new file something else names). Archives (.ast) must read, every entry too; databases (.db)
-  and the attribute database must decode; XML must parse.
+  and the attribute database must decode; XML must parse. In bounce.db, a player's last name with
+  a digit is noted, with the player and the team: the jerseys' name font has no digits, so they
+  print as junk glyphs.
 - textures/: each .png or .dds is named after a texture the game has (or one in the mod's own
   archives, or its base's): an in-game texture's name (kobe_bryant_home_head_dif) or a front-end
   texture's eight-hex-digit CRC, as `tools/xenos_tex.py export ARCHIVE` names them. A name the
@@ -37,6 +39,7 @@ MOD_KEYS = {"name", "version", "author", "base", "saves"}
 TOOL_KEYS = {"made_from"}  # mod_import.py's note of what a mod was imported from
 DXGI_OK = {71, 72, 74, 75, 77, 78, 28, 29, 87, 88, 91, 93}  # BC1-3, 8-bit RGBA/BGRA/BGRX
 MAX_SIZE = 8192
+BOUNCE = "data/xenon/database/bounce.db"   # the roster: teams and players
 
 
 class Report:
@@ -105,9 +108,38 @@ def check_archive(path, shown, r):
 def check_db(path, shown, r):
     try:
         import tdb
-        tdb.Database.load(path)
+        db = tdb.Database.load(path)
     except Exception as ex:  # noqa: BLE001
         r.error("%s: not a readable database (%s)" % (shown, ex))
+        return
+    if shown.lower() == BOUNCE:
+        check_names(db, shown, r)
+
+
+def team_label(teams, team_id):
+    """A team as the game's menus name it ("LA Lakers", "Atlanta Hawks"), or "team N"."""
+    for i in range(teams.nrecords):
+        if teams.get(i, teams.field("ID")) == team_id:
+            city, name = teams.get(i, teams.field("City")).strip(), teams.get(i, teams.field("Name")).strip()
+            return city if name.lower() in city.lower() else ("%s %s" % (city, name)).strip()
+    return "team %s" % team_id
+
+
+def check_names(db, shown, r):
+    """The jerseys' name font has no digits: a last name with one prints as junk glyphs."""
+    try:
+        players, teams = db.table("player"), db.table("team")
+        for i in range(players.nrecords):
+            last = players.get(i, players.field("LastName"))
+            if not any(c.isdigit() for c in last) or players.get(i, players.field("Deleted")):
+                continue
+            first = players.get(i, players.field("FirstName"))
+            r.note("%s: %s (%s) has a digit in the last name; the jersey name font has none, so it "
+                   "prints as junk glyphs on the back" % (
+                       shown, ("%s %s" % (first, last)).strip(),
+                       team_label(teams, players.get(i, players.field("TeamId")))))
+    except KeyError:  # a roster without these fields isn't one to judge
+        pass
 
 
 def check_xml(path, shown, r):
@@ -284,7 +316,7 @@ def check_textures(mod_dir, roots, r):
 
 # ---------------------------------------------------------------- what it changes
 
-DATABASES = ("data/xenon/database/bounce.db", "data/xenon/loc/eng_us.db")
+DATABASES = (BOUNCE, "data/xenon/loc/eng_us.db")
 ATTRIBDB = "data/xenon/bigs/attribdb_big.ast"
 
 

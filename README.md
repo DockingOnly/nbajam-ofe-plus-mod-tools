@@ -115,9 +115,10 @@ It lists what would stop the mod working as you meant: a `mod.toml` that doesn't
 that isn't there; an archive, database or XML file the game can't read; a texture named after no
 texture (a misspelling replaces nothing, and the game says nothing about it), or a DDS in a format
 the game doesn't take. It also notes the files that are new rather than replacing the game's,
-and the ones that are the same as the game's (they can go), and ends with what the mod changes
-in the databases (how many players, teams and strings, which looks) against its base or the
-game. It reads the game in the folder's `game` (`--game FOLDER` names another), and so do the
+the ones that are the same as the game's (they can go), and any player whose last name has a
+digit, with his team: the jerseys' name font has no digits, so they print as junk glyphs. It ends
+with what the mod changes in the databases (how many players, teams and strings, which looks)
+against its base or the game. It reads the game in the folder's `game` (`--game FOLDER` names another), and so do the
 other tools.
 
 ### Finding what to change
