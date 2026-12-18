@@ -10,7 +10,7 @@
 <p align="center">
   <a href="https://github.com/DockingOnly/nbajam-ofe-plus-mod-tools/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/DockingOnly/nbajam-ofe-plus-mod-tools?style=for-the-badge&color=e8541c&label=download"></a>
   <img alt="Python 3.11 or later" src="https://img.shields.io/badge/python-3.11%2B-f5b400?style=for-the-badge">
-  <a href="LICENSE"><img alt="MIT licence" src="https://img.shields.io/badge/license-MIT-444?style=for-the-badge"></a>
+  <a href="LICENSE"><img alt="PolyForm Strict licence" src="https://img.shields.io/badge/license-PolyForm_Strict-444?style=for-the-badge"></a>
 </p>
 
 > [!IMPORTANT]
@@ -488,6 +488,12 @@ intact.
 
 ## License
 
-[MIT](LICENSE). NBA JAM: On Fire Edition and its assets belong to Electronic Arts; NBA and team
+[PolyForm Strict 1.0.0](https://polyformproject.org/licenses/strict/1.0.0) (full terms in [LICENSE](LICENSE)): you may read and use it for
+noncommercial purposes, but not change it, build on it or redistribute it.
+The mods you make with the tools are yours.
+
+Versions up to commit `65c2067` were released under the MIT License and stay available under it.
+
+NBA JAM: On Fire Edition and its assets belong to Electronic Arts; NBA and team
 names and logos are trademarks of NBA Properties, Inc. No game code or data is in this
 repository or its releases.
